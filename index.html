@@ -11,19 +11,19 @@
     gtag('js', new Date());
     gtag('config', 'G-FPCZ2927BQ');
   </script>
-  <title>Image to ASCII — Free Online ASCII Art Generator</title>
-  <meta name="description" content="Image to ASCII — free online converter. Upload a photo or generate one with AI, then turn it into ASCII art in your browser. Export as PNG or text.">
+  <title>Image to ASCII Art — Free, No Signup, Runs in Your Browser</title>
+  <meta name="description" content="Turn any photo into ASCII art free — no signup, no watermark, nothing uploaded. Runs entirely in your browser with 40+ character styles. Export as PNG or copy as text.">
 <link rel="icon" href="/favicon.ico" sizes="any">
 <link rel="icon" type="image/png" sizes="32x32" href="/assets/brand/favicon-32.png">
 <link rel="icon" type="image/png" sizes="16x16" href="/assets/brand/favicon-16.png">
 <link rel="apple-touch-icon" sizes="180x180" href="/assets/brand/apple-touch-icon.png">
-  <meta property="og:title" content="Image to ASCII — Free Online ASCII Art Generator">
-  <meta property="og:description" content="Turn any photo into ASCII art on your own device, or describe one and let AI create it — no signup, nothing uploaded.">
+  <meta property="og:title" content="Image to ASCII Art — Free, No Signup, Runs in Your Browser">
+  <meta property="og:description" content="Turn any photo into ASCII art on your own device — 40+ character styles, no signup, nothing uploaded. Or describe an image and let AI create it.">
   <meta property="og:image" content="https://imagetoascii.app/og.jpg">
   <meta property="og:type" content="website">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Image to ASCII — Free Online ASCII Art Generator">
-  <meta name="twitter:description" content="Turn any photo into ASCII art on your own device, or describe one and let AI create it — no signup, nothing uploaded.">
+  <meta name="twitter:title" content="Image to ASCII Art — Free, No Signup, Runs in Your Browser">
+  <meta name="twitter:description" content="Turn any photo into ASCII art on your own device — 40+ character styles, no signup, nothing uploaded. Or describe an image and let AI create it.">
   <link rel="canonical" href="https://imagetoascii.app/">
 <style>
   /* ============================================================
@@ -1021,6 +1021,10 @@
           </select>
           <button id="tool-generate" class="tool__btn" type="button">Generate image</button>
         </div>
+        <div class="tool__meta">
+          <p class="tool__quota" id="tool-quota" hidden></p>
+          <div id="tool-turnstile" class="tool__turnstile"></div>
+        </div>
         <p id="tool-status" class="tool__status" role="status" aria-live="polite"></p>
         <div id="tool-loading" class="tool__loading" hidden>
           <div class="tool__loading-spin" id="tool-loading-spin">&#10379;</div>
@@ -1037,10 +1041,62 @@
         <label class="tool__ctl">Detail <input type="range" id="tool-res" min="60" max="260" value="150" step="10"></label>
         <label class="tool__ctl">Charset
           <select id="tool-charset" class="tool__select">
-            <option value="standard">Standard</option>
-            <option value="detailed">Detailed</option>
-            <option value="blocks">Blocks</option>
-            <option value="minimal">Minimal</option>
+            <optgroup label="Classic">
+              <option value="standard">Standard</option>
+              <option value="detailed">Detailed</option>
+              <option value="blocks">Blocks</option>
+              <option value="minimal">Minimal</option>
+              <option value="classic10">Classic 10</option>
+              <option value="compact">Compact</option>
+              <option value="dense">Dense</option>
+              <option value="terminal">Terminal</option>
+            </optgroup>
+            <optgroup label="Blocks &amp; shades">
+              <option value="halfBlocks">Half blocks</option>
+              <option value="quadrants">Quadrants</option>
+              <option value="fade">Soft fade</option>
+              <option value="vertical">Vertical bars</option>
+              <option value="horizontal">Horizontal bars</option>
+            </optgroup>
+            <optgroup label="Braille">
+              <option value="braille">Braille</option>
+              <option value="brailleLite">Braille light</option>
+              <option value="dots">Dots</option>
+            </optgroup>
+            <optgroup label="Geometric">
+              <option value="circles">Circles</option>
+              <option value="squares">Squares</option>
+              <option value="triangles">Triangles</option>
+              <option value="diamonds">Diamonds</option>
+              <option value="stars">Stars</option>
+              <option value="geoMix">Mixed shapes</option>
+            </optgroup>
+            <optgroup label="Lines">
+              <option value="box">Box drawing</option>
+              <option value="slashes">Slashes</option>
+              <option value="dashes">Dashes</option>
+              <option value="pipes">Pipes</option>
+            </optgroup>
+            <optgroup label="Numbers &amp; symbols">
+              <option value="binary">Binary</option>
+              <option value="digits">Digits</option>
+              <option value="hex">Hexadecimal</option>
+              <option value="math">Math</option>
+              <option value="currency">Currency</option>
+              <option value="punct">Punctuation</option>
+            </optgroup>
+            <optgroup label="Letters">
+              <option value="upper">Uppercase</option>
+              <option value="lower">Lowercase</option>
+              <option value="greek">Greek</option>
+              <option value="cyrillic">Cyrillic</option>
+            </optgroup>
+            <optgroup label="Developer">
+              <option value="code">Code</option>
+              <option value="regex">Regex</option>
+              <option value="markdown">Markdown</option>
+              <option value="comment">Comment</option>
+            </optgroup>
           </select>
         </label>
         <label class="tool__ctl"><input type="checkbox" id="tool-invert"> Invert</label>

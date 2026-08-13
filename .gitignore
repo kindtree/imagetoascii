@@ -16,3 +16,5 @@ scratch_styles.css
 local_page_preview.png
 skills-lock.json
 generated/
+# runtime state (quota counters)
+data/

@@ -7,11 +7,70 @@
 (function () {
   'use strict';
 
+  /* Every ramp runs DENSEST -> SPARSEST, ending in a space.
+     The engine maps a bright pixel to index 0, so on this black canvas the
+     brightest areas get the most ink. Reverse a ramp and it renders inverted. */
   const CHARSETS = {
+    // --- classic ramps ---
     standard: '@#S08Xx+=-;:,. ',
     detailed: "$@B%8&WM#*oahkbdpqwmZO0QLCJUYXzcvunxrjft|()1{}[]?-_+~<>i!lI;:,\"^`'. ",
     blocks: '█▓▒░ ',
     minimal: '@+. ',
+    classic10: '@%#*+=-:. ',
+    compact: '#@%=+*:-. ',
+    dense: "MWNXK0Okxdolc:;,'. ",
+    terminal: '█▓▒░:. ',
+
+    // --- blocks & shades ---
+    halfBlocks: '█▉▊▋▌▍▎▏ ',
+    quadrants: '█▛▜▙▟▘▝▖▗ ',
+    fade: '██▓▓▒▒░░  ',
+    vertical: '█▇▆▅▄▃▂▁ ',
+    horizontal: '█▊▋▌▍▎▏ ',
+
+    // --- braille ---
+    // Measured: braille glyphs render 8.20px where the mono ramp is 7.22px,
+    // because no monospace face on macOS carries U+28xx and it falls back.
+    // Safe here only because renderToCanvas() paints every glyph at a fixed
+    // x * cw grid position — nothing reflows, so the 1px overhang never
+    // accumulates. If this ever becomes flow layout, these three break first.
+    braille: '⣿⣻⣷⣯⡿⢿⠿⠟⠏⠇⠃⠁ ',
+    brailleLite: '⣿⣶⣤⣀ ',
+    dots: '⣿⠿⠛⠉ ',
+
+    // --- geometric ---
+    circles: '●◉◎○◌· ',
+    squares: '■▣▪▫□ ',
+    triangles: '▲▼△▽ ',
+    diamonds: '◆◈◇◊· ',
+    stars: '★✦✧✩☆· ',
+    geoMix: '●■▲◆○□△◇· ',
+
+    // --- lines ---
+    box: '╬╫╪┼╋┿╂┽├┬─ ',
+    slashes: '█▓/\\|—-. ',
+    dashes: '━─–—-· ',
+    pipes: '║╫┼┤├│¦. ',
+
+    // --- numbers & symbols ---
+    binary: '10 ',
+    digits: '9876543210 ',
+    hex: 'FEDCBA9876543210 ',
+    math: '∎∑√∫≈≠±×÷+-· ',
+    currency: '$§€£¥¢· ',
+    punct: '@&%$#!?*+=~-:,. ',
+
+    // --- letters ---
+    upper: 'MWQBNHKRXDPGZAEFTLIJ:. ',
+    lower: 'mwqbnhkrxdpgzaeftlij:. ',
+    greek: 'ΞΨΩΦΘΣΠΛΔΓ· ',
+    cyrillic: 'ЖШЩЦЫБЮЭЯЧ· ',
+
+    // --- developer ---
+    code: '#{}[]()<>/\\|;:., ',
+    regex: '$^*+?{}[]().|\\ ',
+    markdown: '#*_~>-. ',
+    comment: '/*#@=-:. ',
   };
 
   // ---- core engine: image -> {text, lines, colorRows, cols, rows} ----
@@ -72,6 +131,109 @@
         ctx.fillText(chr, x * cw, y * ch);
       }
     }
+  }
+
+  // ---- analytics ----
+  // Fire-and-forget: gtag may be blocked or still loading, and a missing
+  // metric must never break the tool.
+  function track(name, params) {
+    try { if (window.gtag) window.gtag('event', name, params || {}); } catch (e) { /* noop */ }
+  }
+
+  // ---- daily allowance + human check ----
+  // Both are only needed once the visitor opens the AI panel, so nothing here
+  // runs on the landing page — the Turnstile script never touches first paint.
+  const TURNSTILE_SRC =
+    'https://challenges.cloudflare.com/turnstile/v0/api.js?onload=iaTurnstileReady&render=explicit';
+  let quotaInfo = null;      // {remaining, limit, resets_in, turnstile_sitekey}
+  let tsWidgetId = null;
+  let tsToken = '';
+  let aiPanelPrepared = false;
+
+  function renderQuota() {
+    const el = document.getElementById('tool-quota');
+    if (!el || !quotaInfo) return;
+    const left = quotaInfo.remaining;
+    el.hidden = false;
+    el.classList.toggle('tool__quota--out', left <= 0);
+    if (left > 0) {
+      el.textContent = left + ' of ' + quotaInfo.limit + ' free AI images left today';
+    } else {
+      const hrs = Math.max(1, Math.ceil((quotaInfo.resets_in || 0) / 3600));
+      el.textContent = 'Daily free AI images used up — resets in ' + hrs + 'h. Uploading your own image is still unlimited.';
+    }
+  }
+
+  async function refreshQuota() {
+    try {
+      const r = await fetch('/api/quota');
+      if (!r.ok) return null;
+      quotaInfo = await r.json();
+      renderQuota();
+      return quotaInfo;
+    } catch (e) { return null; }
+  }
+
+  function mountTurnstile(sitekey) {
+    const box = document.getElementById('tool-turnstile');
+    if (!box || !sitekey || tsWidgetId !== null) return;
+    if (!window.turnstile) return;
+    tsWidgetId = window.turnstile.render(box, {
+      sitekey: sitekey,
+      theme: 'dark',
+      size: 'flexible',
+      // The challenge finishes asynchronously — grab the token when it lands
+      // instead of hoping getResponse() is already populated at submit time.
+      callback: function (token) { tsToken = token || ''; },
+      'error-callback': function () { tsToken = ''; },
+      'expired-callback': function () { tsToken = ''; },
+    });
+  }
+
+  // Called by the Turnstile script once it finishes loading.
+  window.iaTurnstileReady = function () {
+    if (quotaInfo && quotaInfo.turnstile_sitekey) mountTurnstile(quotaInfo.turnstile_sitekey);
+  };
+
+  async function prepareAiPanel() {
+    if (aiPanelPrepared) { refreshQuota(); return; }
+    aiPanelPrepared = true;
+    const info = await refreshQuota();
+    if (!info || !info.turnstile_sitekey) return;   // no sitekey configured -> skip
+    if (window.turnstile) { mountTurnstile(info.turnstile_sitekey); return; }
+    if (document.querySelector('script[data-turnstile]')) return;
+    const s = document.createElement('script');
+    s.src = TURNSTILE_SRC;
+    s.async = true;
+    s.defer = true;
+    s.setAttribute('data-turnstile', '1');
+    document.head.appendChild(s);
+  }
+
+  function turnstileToken() {
+    if (tsToken) return tsToken;
+    try {
+      return (window.turnstile && tsWidgetId !== null) ? (window.turnstile.getResponse(tsWidgetId) || '') : '';
+    } catch (e) { return ''; }
+  }
+
+  /* The widget usually solves itself in well under a second, but a cold load
+     on a slow connection can take longer. Wait briefly rather than firing off
+     an empty token that the server is bound to reject. */
+  async function awaitTurnstileToken(timeoutMs) {
+    if (tsWidgetId === null) return '';   // never mounted (no sitekey configured)
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      const t = turnstileToken();
+      if (t) return t;
+      if (Date.now() >= deadline) return '';
+      await sleep(200);
+    }
+  }
+
+  function turnstileReset() {
+    tsToken = '';
+    try { if (window.turnstile && tsWidgetId !== null) window.turnstile.reset(tsWidgetId); } catch (e) { /* noop */ }
   }
 
   // ---- state + DOM ----
@@ -148,15 +310,44 @@
     setStatus('');
     const started = Date.now();
     showLoading(true, started);
+    track('ai_generate_start', { size: els.size.value });
     try {
+      const token = await awaitTurnstileToken(6000);
+
       // 1) submit -> task_id (fast, short request)
       const r = await fetch('/api/generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt: prompt, size: els.size.value }),
+        body: JSON.stringify({
+          prompt: prompt,
+          size: els.size.value,
+          turnstile_token: token,
+        }),
       });
       const sub = await r.json().catch(() => ({}));
+
+      // A used token cannot be replayed, so hand the widget a fresh one either way.
+      turnstileReset();
+
+      if (r.status === 429) {
+        // The single clearest signal of willingness to pay — do not lose it.
+        track('quota_blocked', { size: els.size.value });
+        await refreshQuota();
+        showLoading(false);
+        setStatus(sub.detail || 'Daily free limit reached.', true);
+        return;
+      }
+      if (r.status === 403) {
+        showLoading(false);
+        setStatus('Could not verify you are human — reload the page and try again.', true);
+        track('turnstile_blocked', {});
+        return;
+      }
       if (!r.ok || !sub.task_id) throw new Error(sub.detail || ('Server error ' + r.status));
+      if (typeof sub.remaining === 'number' && quotaInfo) {
+        quotaInfo.remaining = sub.remaining;
+        renderQuota();
+      }
 
       // 2) poll status every 3s (each poll is short -> never hits the proxy timeout)
       for (;;) {
@@ -174,6 +365,7 @@
         if (sd.status === 'completed') {
           showLoading(false);
           setStatus('Converting to ASCII…');
+          track('ai_generate_done', { seconds: secs, size: els.size.value });
           loadFromSrc(sd.image);
           break;
         }
@@ -181,6 +373,7 @@
         if (secs > 180) throw new Error('timed out after 180s');
       }
     } catch (e) {
+      track('ai_generate_fail', { reason: String(e && e.message || e).slice(0, 100) });
       setStatus('Generation failed: ' + (e.message || e), true);
     } finally {
       showLoading(false);
@@ -191,6 +384,7 @@
   // ---- exports ----
   function downloadPng() {
     if (!lastResult) return;
+    track('download_png', { charset: els.charset.value, columns: +els.res.value });
     const a = document.createElement('a');
     a.download = 'ascii-art.png';
     a.href = els.canvas.toDataURL('image/png');
@@ -198,6 +392,7 @@
   }
   async function copyText() {
     if (!lastResult) return;
+    track('copy_text', { charset: els.charset.value });
     try { await navigator.clipboard.writeText(lastResult.text); setStatus('ASCII text copied to clipboard.'); }
     catch (e) { setStatus('Copy failed — your browser blocked clipboard access.', true); }
   }
@@ -217,6 +412,9 @@
       btn.addEventListener('click', () => {
         document.querySelectorAll('.tool__mode').forEach((b) => b.classList.toggle('tool__mode--active', b === btn));
         document.querySelectorAll('.tool__panel').forEach((p) => { p.hidden = p.dataset.panel !== btn.dataset.mode; });
+        // Only pay for the quota call and the Turnstile script when the AI
+        // panel is actually opened.
+        if (btn.dataset.mode === 'ai') prepareAiPanel();
       });
     });
 
@@ -224,13 +422,16 @@
     els.drop.addEventListener('click', () => els.file.click());
     els.file.addEventListener('change', (e) => {
       const f = e.target.files && e.target.files[0];
-      if (f) loadFromSrc(URL.createObjectURL(f));
+      if (f) { track('upload_image', { source: 'browse' }); loadFromSrc(URL.createObjectURL(f)); }
     });
     ['dragover', 'dragenter'].forEach((ev) => els.drop.addEventListener(ev, (e) => { e.preventDefault(); els.drop.classList.add('tool__drop--over'); }));
     ['dragleave', 'drop'].forEach((ev) => els.drop.addEventListener(ev, (e) => { e.preventDefault(); els.drop.classList.remove('tool__drop--over'); }));
     els.drop.addEventListener('drop', (e) => {
       const f = e.dataTransfer.files && e.dataTransfer.files[0];
-      if (f && f.type.startsWith('image/')) loadFromSrc(URL.createObjectURL(f));
+      if (f && f.type.startsWith('image/')) {
+        track('upload_image', { source: 'drop' });
+        loadFromSrc(URL.createObjectURL(f));
+      }
     });
 
     // ai
@@ -241,6 +442,8 @@
       els[k].addEventListener('input', rerender);
       els[k].addEventListener('change', rerender);
     });
+    // Which of the 40 ramps people actually pick decides what we build next.
+    els.charset.addEventListener('change', () => track('charset_change', { charset: els.charset.value }));
     els.download.addEventListener('click', downloadPng);
     els.copy.addEventListener('click', copyText);
   }

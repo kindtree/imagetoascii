@@ -17,15 +17,19 @@ Endpoints:
 from __future__ import annotations
 
 import base64
+import datetime
 import json
 import mimetypes
 import os
+import sqlite3
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
+from contextlib import closing
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -49,6 +53,170 @@ ASCII_PROMPT_SUFFIX = (
     "clean uncluttered background, sharp well-defined edges and silhouette, "
     "no fine low-contrast texture; composed to read well as ASCII art."
 )
+
+
+def _dotenv() -> dict[str, str]:
+    """Parse ./.env once, so local dev only needs the file — not exported vars.
+
+    Servers set real environment variables (Coolify, systemd); those always win.
+    """
+    out: dict[str, str] = {}
+    envf = ROOT / ".env"
+    if envf.is_file():
+        for line in envf.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            out[k.strip()] = v.strip().strip('"').strip("'")
+    return out
+
+
+_DOTENV = _dotenv()
+
+
+def env_value(name: str, default: str = "") -> str:
+    """Environment variable first, then ./.env, then the given default.
+
+    An explicitly empty environment variable wins over .env — that is how you
+    switch a feature off on a server whose repo still carries a dev .env.
+    """
+    v = os.environ.get(name)
+    if v is not None:
+        return v.strip()
+    return _DOTENV.get(name, default)
+
+
+# ----------------------------------------------------------------- quota ----
+# AI generation is the only endpoint that costs money, so it gets a per-client
+# daily cap. Counters live in SQLite rather than memory: the container runs a
+# single uvicorn worker today, but an in-process dict would silently stop
+# working the moment we add --workers or a second Coolify replica.
+QUOTA_DB = env_value("QUOTA_DB", str(ROOT / "data" / "quota.db"))
+DAILY_FREE = int(env_value("DAILY_FREE_GENERATIONS", "3"))
+_quota_lock = threading.Lock()
+
+
+def _quota_db() -> sqlite3.Connection:
+    Path(QUOTA_DB).parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(QUOTA_DB, timeout=5)
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS usage ("
+        "  day TEXT NOT NULL,"
+        "  ident TEXT NOT NULL,"
+        "  n INTEGER NOT NULL DEFAULT 0,"
+        "  PRIMARY KEY (day, ident))"
+    )
+    return conn
+
+
+def _utc_day() -> str:
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+
+
+def client_ident(request: Request) -> str:
+    """The real client IP.
+
+    Cloudflare fronts this site, so request.client.host is an edge node — using
+    it would bucket every visitor worldwide into one counter. CF-Connecting-IP
+    is the only header that carries the actual client. It is spoofable if the
+    origin is reachable directly, which is why Turnstile is the second layer.
+    """
+    cf = request.headers.get("cf-connecting-ip")
+    if cf:
+        return cf.strip()
+    xff = request.headers.get("x-forwarded-for", "")
+    if xff:
+        return xff.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
+
+
+def quota_consume(ident: str) -> tuple[bool, int]:
+    """Take one unit off today's allowance. Returns (allowed, remaining).
+
+    The check and the increment are one statement on purpose. A SELECT followed
+    by an INSERT leaves a window where two requests both read "2 used" and both
+    write "3" — harmless with one worker, real the moment we add a replica.
+    """
+    day = _utc_day()
+    with _quota_lock, closing(_quota_db()) as conn, conn:
+        cur = conn.execute(
+            "INSERT INTO usage (day, ident, n) VALUES (?, ?, 1) "
+            "ON CONFLICT (day, ident) DO UPDATE SET n = n + 1 "
+            "WHERE usage.n < ?",
+            (day, ident, DAILY_FREE),
+        )
+        if cur.rowcount == 0:          # conflict hit and the guard rejected it
+            return False, 0
+        row = conn.execute(
+            "SELECT n FROM usage WHERE day = ? AND ident = ?", (day, ident)
+        ).fetchone()
+        return True, max(DAILY_FREE - (row[0] if row else DAILY_FREE), 0)
+
+
+def quota_refund(ident: str) -> None:
+    """Give the unit back when the request never reached the image model."""
+    day = _utc_day()
+    with _quota_lock, closing(_quota_db()) as conn, conn:
+        conn.execute(
+            "UPDATE usage SET n = MAX(n - 1, 0) WHERE day = ? AND ident = ?",
+            (day, ident),
+        )
+
+
+def quota_remaining(ident: str) -> int:
+    day = _utc_day()
+    with _quota_lock, closing(_quota_db()) as conn:
+        row = conn.execute(
+            "SELECT n FROM usage WHERE day = ? AND ident = ?", (day, ident)
+        ).fetchone()
+    return max(DAILY_FREE - (row[0] if row else 0), 0)
+
+
+def seconds_until_utc_midnight() -> int:
+    now = datetime.datetime.now(datetime.timezone.utc)
+    tomorrow = (now + datetime.timedelta(days=1)).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
+    return int((tomorrow - now).total_seconds())
+
+
+# ------------------------------------------------------------- turnstile ----
+TURNSTILE_SECRET = env_value("TURNSTILE_SECRET")
+# The site key is public by design (it ships in the HTML); only the secret is
+# sensitive. Served to the client via /api/quota so there is one source of truth.
+TURNSTILE_SITEKEY = env_value("TURNSTILE_SITEKEY", "0x4AAAAAAEO6rNW_4hk-IdMa")
+TURNSTILE_VERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
+# Fail-open while we watch the logs for a week: a Cloudflare outage should not
+# take AI generation down with it. Flip to "0" to start rejecting on error.
+TURNSTILE_FAIL_OPEN = env_value("TURNSTILE_FAIL_OPEN", "1") == "1"
+
+
+if not TURNSTILE_SECRET:
+    print(
+        "[turnstile] WARNING: TURNSTILE_SECRET is not set — human verification "
+        "is DISABLED. The daily quota keys off CF-Connecting-IP, which a direct "
+        "caller can spoof, so AI generation is effectively unprotected."
+    )
+
+
+def verify_turnstile(token: str, ip: str) -> bool:
+    """Validate a Turnstile token. No secret configured (local dev) -> allow."""
+    if not TURNSTILE_SECRET:
+        return True
+    if not token:
+        return False
+    body = urllib.parse.urlencode(
+        {"secret": TURNSTILE_SECRET, "response": token, "remoteip": ip}
+    ).encode()
+    req = urllib.request.Request(TURNSTILE_VERIFY_URL, data=body, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return bool(json.loads(resp.read()).get("success"))
+    except Exception as exc:  # network blip, Cloudflare outage, malformed body
+        print(f"[turnstile] verification error: {exc}")
+        return TURNSTILE_FAIL_OPEN
 
 
 def resolve_api_key() -> str | None:
@@ -179,6 +347,7 @@ async def _cache_control(request, call_next):
 class GenerateRequest(BaseModel):
     prompt: str
     size: str | None = "1:1"
+    turnstile_token: str | None = None
 
 
 @app.get("/api/health")
@@ -186,8 +355,19 @@ def health():
     return {"ok": True, "model": IMAGE_MODEL, "key_configured": bool(resolve_api_key())}
 
 
+@app.get("/api/quota")
+def quota(request: Request):
+    """What the UI shows before the user spends anything."""
+    return {
+        "remaining": quota_remaining(client_ident(request)),
+        "limit": DAILY_FREE,
+        "resets_in": seconds_until_utc_midnight(),
+        "turnstile_sitekey": TURNSTILE_SITEKEY,
+    }
+
+
 @app.post("/api/generate")
-def generate(req: GenerateRequest):
+def generate(req: GenerateRequest, request: Request):
     """Async: submit to APIMart and return a task_id immediately (short request,
     never hits Cloudflare's ~100s proxy timeout). The client polls /api/status."""
     prompt = (req.prompt or "").strip()
@@ -195,8 +375,28 @@ def generate(req: GenerateRequest):
         raise HTTPException(400, "A prompt is required.")
     if len(prompt) > 1000:
         raise HTTPException(400, "Prompt too long (max 1000 chars).")
-    task_id = apimart_submit(prompt, req.size or "1:1")
-    return {"task_id": task_id}
+
+    ident = client_ident(request)
+    if not verify_turnstile(req.turnstile_token or "", ident):
+        raise HTTPException(403, "Human verification failed. Reload the page and try again.")
+
+    allowed, remaining = quota_consume(ident)
+    if not allowed:
+        raise HTTPException(
+            429,
+            f"Daily free limit reached ({DAILY_FREE} AI images per day). "
+            f"Resets in {seconds_until_utc_midnight() // 3600 + 1}h.",
+        )
+
+    # Refund the unit if the request never made it to the image model — a
+    # server-side failure must not cost the visitor one of their three.
+    try:
+        task_id = apimart_submit(prompt, req.size or "1:1")
+    except Exception:
+        quota_refund(ident)
+        raise
+
+    return {"task_id": task_id, "remaining": remaining}
 
 
 @app.get("/api/status/{task_id}")
