@@ -386,9 +386,12 @@ def quota(request: Request):
         "limit": DAILY_FREE,
         "resets_in": seconds_until_utc_midnight(),
         "turnstile_sitekey": TURNSTILE_SITEKEY,
-        # Diagnostic only: whether the Cloudflare Transform Rule stamp arrived.
-        # Reports presence, never the value, so it is safe to expose.
+        # Diagnostics. Booleans only — never the secret itself.
+        #   origin_stamped  : the header arrived at all
+        #   origin_verified : ...and its value matched, i.e. this request really
+        #                     came through our Cloudflare zone
         "origin_stamped": "x-origin-verify" in request.headers,
+        "origin_verified": via_cloudflare(request),
     }
 
 
