@@ -459,6 +459,64 @@ T4 标题   ──── 独立，可并行，最后做（改完就提交 GSC，
 
 ---
 
+## 追加：堵住绕过 Cloudflare 的配额漏洞（2026-08-13 当天）
+
+计划「坑 1」里写过 `CF-Connecting-IP` 可伪造，当时判断靠 Turnstile 兜底即可。上线后实测发现漏洞比预想的更容易利用，于是做了加固。
+
+### 漏洞复现（先证据后修改）
+
+```
+curl -k -H "Host: imagetoascii.app" https://72.62.165.53/api/quota   ->  200
+```
+
+源站 IP 直接可达（HTTP 会 302 到 HTTPS，但 HTTPS 直连就通）。配合伪造头实测：三个不同的 `CF-Connecting-IP` 各自拿到独立的 `remaining:3` —— **每日配额实际是「每个伪造头 3 次」而不是「每人 3 次」**。唯一还拦着的是 Turnstile。
+
+### 为什么没有按原计划配主机防火墙
+
+两个硬阻塞：
+
+1. **没有那台机器的 SSH 权限**（root/ubuntu/debian × 全部本地 key 都被拒），Coolify 也没有远程执行命令的 API，Obsidian 里没有 Hostinger 凭证。
+2. **就算能配也会误伤。** 查了 Cloudflare 上指向 `72.62.165.53` 的 21 条 DNS 记录，其中 **7 条是灰云（DNS-only，直连源站）**：`chuhaipu.com`(+www+chat)、`makeprofilepic.com`(+www)、`seedaudiogen.com`、`shiguangzhao.com`。只放行 Cloudflare IP 段 = 这 4 个站点立刻下线，外加直连 `72.62.165.53:8000` 的 Coolify 面板访问也没了。`imagetoanimation.app` 也在这台机器上但 zone 不在该 Cloudflare 账号里，情况未知。
+
+> 独立佐证：这 4 个站点的 HTTP 响应头分别是 `Apache/2.4.68`、`MakeProfilePic/1.0`、`BaseHTTP/0.6`，而走 Cloudflare 的站点 server 头一律被改写成 `cloudflare`。DNS 记录和响应头两条独立证据互相印证。
+
+### 改用的方案
+
+Cloudflare Transform Rule 给经过它的**每个**请求注入 `X-Origin-Verify: <43 字符随机密钥>`，源站用 `hmac.compare_digest` 校验：
+
+- 校验通过 → 照常信任 `CF-Connecting-IP`，按访客分桶
+- 校验失败 → 请求绕过了 Cloudflare，头里的一切都不可信，统一归到 `direct-origin` 一个桶
+
+**整条绕过路径的价值从「每个伪造 IP 3 次」降到「所有绕过者每天合计 3 次」。**
+
+比防火墙好在：只作用于 imagetoascii.app 一个 zone，不碰主机、不影响其他 13 个站点、不影响面板访问，删掉规则即回滚。
+
+### 上线方式与验证
+
+先部署了**不配 secret** 的版本（此时 `via_cloudflare()` 恒为 True，行为与之前逐字节一致），确认 Transform Rule 注入的头能穿过 Coolify 的反代到达应用，再配 secret 启用。
+
+| 场景 | 头到达 | 值匹配 |
+|---|---|---|
+| 通过 Cloudflare | ✅ | ✅ |
+| 直连源站 | ❌ | ❌ |
+| 直连 + 猜中头名 | ✅ | ❌ |
+
+第三行是关键：猜到头名也没用，值必须匹配。
+
+本地侧另有测试覆盖桶合并本身：6 个伪造 IP 无 stamp 时只拿到 3 次（`[200,200,200,429,429,429]`），带 stamp 的真实访客不受影响。
+
+### 未能端到端验证的部分
+
+线上无法实际消耗 `direct-origin` 那个桶来确认合并生效 —— 因为 Turnstile 校验排在配额之前，直连请求在扣额度前就被 403 拦掉了。桶合并的正确性靠本地测试 + 线上 `origin_verified` 判定共同保证。
+
+`/api/quota` 保留了 `origin_verified` 诊断字段。它理论上是一个 secret oracle，但密钥 256 bits 熵、暴力不可行，换来的是随时能一条命令确认防护还在工作。
+
+### 如果之后仍想上主机防火墙
+
+前置条件：先把那 4 个灰云站点接进 Cloudflare（或确认可以让它们直连），再拿到 SSH，并且规则里必须保留 22（SSH）和 8000（Coolify 面板）对你自己 IP 的放行，否则会把自己锁在外面。
+
+---
+
 ## 收尾时的验证方式
 
 | 任务 | 验证 |
