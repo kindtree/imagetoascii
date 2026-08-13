@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import base64
 import datetime
+import hmac
 import json
 import mimetypes
 import os
@@ -115,21 +116,43 @@ def _utc_day() -> str:
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
 
 
+# A Cloudflare Transform Rule stamps every proxied request with this shared
+# secret. The origin IP is reachable directly (verified: curl -k -H "Host: ..."
+# https://<origin>/ returns 200), so without the stamp anyone could spoof
+# CF-Connecting-IP and mint themselves a fresh quota bucket per request.
+ORIGIN_VERIFY_SECRET = env_value("ORIGIN_VERIFY_SECRET")
+
+
+def via_cloudflare(request: Request) -> bool:
+    """True when the request carries the stamp only our Cloudflare zone adds."""
+    if not ORIGIN_VERIFY_SECRET:
+        return True          # not configured yet — behave exactly as before
+    return hmac.compare_digest(
+        request.headers.get("x-origin-verify", ""), ORIGIN_VERIFY_SECRET
+    )
+
+
 def client_ident(request: Request) -> str:
-    """The real client IP.
+    """The identity a daily quota is counted against.
 
     Cloudflare fronts this site, so request.client.host is an edge node — using
     it would bucket every visitor worldwide into one counter. CF-Connecting-IP
-    is the only header that carries the actual client. It is spoofable if the
-    origin is reachable directly, which is why Turnstile is the second layer.
+    carries the real client, but only as long as the request actually came
+    through Cloudflare; on a direct hit it is just attacker-supplied text.
     """
-    cf = request.headers.get("cf-connecting-ip")
-    if cf:
-        return cf.strip()
-    xff = request.headers.get("x-forwarded-for", "")
-    if xff:
-        return xff.split(",")[0].strip()
-    return request.client.host if request.client else "unknown"
+    if via_cloudflare(request):
+        cf = request.headers.get("cf-connecting-ip")
+        if cf:
+            return cf.strip()
+        xff = request.headers.get("x-forwarded-for", "")
+        if xff:
+            return xff.split(",")[0].strip()
+        return request.client.host if request.client else "unknown"
+
+    # Bypassed Cloudflare: trust nothing in the headers. Everyone arriving this
+    # way shares one bucket, so the whole bypass is worth DAILY_FREE per day
+    # instead of DAILY_FREE per forged IP.
+    return "direct-origin"
 
 
 def quota_consume(ident: str) -> tuple[bool, int]:
@@ -363,6 +386,9 @@ def quota(request: Request):
         "limit": DAILY_FREE,
         "resets_in": seconds_until_utc_midnight(),
         "turnstile_sitekey": TURNSTILE_SITEKEY,
+        # Diagnostic only: whether the Cloudflare Transform Rule stamp arrived.
+        # Reports presence, never the value, so it is safe to expose.
+        "origin_stamped": "x-origin-verify" in request.headers,
     }
 
 
