@@ -31,6 +31,7 @@ from contextlib import closing
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -433,6 +434,17 @@ def status(task_id: str):
     """Fast, non-blocking poll. → {status:'processing'} or {status:'completed',image}
     or {status:'failed',error}. Each call returns in well under a second."""
     return apimart_poll_once(task_id)
+
+
+@app.get("/text-to-ascii-art")
+def text_to_ascii_art():
+    """Clean URL for the text-to-ASCII tool.
+
+    StaticFiles(html=True) only resolves directory indexes, it will not append
+    .html to a path, so the extensionless URL needs an explicit route. Declared
+    before the mount below, which otherwise swallows everything.
+    """
+    return FileResponse(ROOT / "text-to-ascii-art.html")
 
 
 # Static site LAST so /api/* wins. html=True serves index.html at "/".

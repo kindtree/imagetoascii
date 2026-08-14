@@ -1,0 +1,630 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <!-- Google tag (gtag.js) -->
+  <script async src="https://www.googletagmanager.com/gtag/js?id=G-FPCZ2927BQ"></script>
+  <script>
+    window.dataLayer = window.dataLayer || [];
+    function gtag(){dataLayer.push(arguments);}
+    gtag('js', new Date());
+    gtag('config', 'G-FPCZ2927BQ');
+  </script>
+  <title>Text to ASCII Art Generator — Free ASCII Text &amp; Banners</title>
+  <meta name="description" content="Turn text into ASCII art banners free — pick a FIGlet font, live preview, copy or download. Runs entirely in your browser, no signup, nothing uploaded.">
+  <link rel="canonical" href="https://imagetoascii.app/text-to-ascii-art">
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="32x32" href="/assets/brand/favicon-32.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/assets/brand/apple-touch-icon.png">
+  <meta property="og:title" content="Text to ASCII Art Generator — Free ASCII Text &amp; Banners">
+  <meta property="og:description" content="Type anything, pick a FIGlet font, get an ASCII banner. Runs in your browser — no signup, nothing uploaded.">
+  <meta property="og:image" content="https://imagetoascii.app/og.jpg">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://imagetoascii.app/text-to-ascii-art">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Text to ASCII Art Generator — Free ASCII Text &amp; Banners">
+  <meta name="twitter:description" content="Type anything, pick a FIGlet font, get an ASCII banner. Runs in your browser — no signup, nothing uploaded.">
+
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebApplication","name":"Text to ASCII Art Generator","url":"https://imagetoascii.app/text-to-ascii-art","description":"Free online text to ASCII art generator. Type any text, pick a FIGlet font, and get an ASCII banner instantly in your browser.","applicationCategory":"DesignApplication","operatingSystem":"Any (web browser)","browserRequirements":"Requires JavaScript for live preview","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"featureList":["Convert text to ASCII art banners","17 FIGlet fonts across 6 styles","Adjustable letter spacing and alignment","Copy as text, copy for Discord, download TXT or PNG","Runs entirely in the browser, no signup"],"isPartOf":{"@type":"WebSite","name":"Image to ASCII","url":"https://imagetoascii.app/"}}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What is a text to ASCII art generator?","acceptedAnswer":{"@type":"Answer","text":"It turns ordinary text into large letters drawn out of smaller characters. Each letter is a small pattern of symbols defined by a FIGlet font, so the word still reads normally but is built entirely from text you can copy and paste anywhere."}},{"@type":"Question","name":"What is a FIGlet font?","acceptedAnswer":{"@type":"Answer","text":"FIGlet is a program from 1991 that draws large letters out of ordinary characters. A FIGlet font is a .flf file describing how to draw each character. This generator renders those same fonts directly in your browser, so the output matches what the original figlet command produces."}},{"@type":"Question","name":"Is it free, and do I need an account?","acceptedAnswer":{"@type":"Answer","text":"It is completely free with no signup, no watermark and no limit on how much you convert. Every font is available to everyone."}},{"@type":"Question","name":"How do I put ASCII art in a GitHub README?","acceptedAnswer":{"@type":"Answer","text":"Generate your banner, copy it, then paste it inside a fenced code block in your README.md. The code fence preserves the spacing, which is what keeps the letters aligned."}},{"@type":"Question","name":"Why does my ASCII art look broken when I paste it?","acceptedAnswer":{"@type":"Answer","text":"ASCII art only holds its shape in a monospace font where every character is the same width. Paste it into a code block on Discord, Slack or GitHub rather than as plain chat text, and the alignment will hold."}},{"@type":"Question","name":"Can I use the ASCII art commercially?","acceptedAnswer":{"@type":"Answer","text":"Yes. The text you generate is yours to use personally or commercially."}},{"@type":"Question","name":"What is the difference between ASCII art and ASCII codes?","acceptedAnswer":{"@type":"Answer","text":"ASCII art is a picture drawn with text characters. An ASCII code is the number a computer uses to store one character, such as 65 for the letter A. This page makes art, not code conversions."}},{"@type":"Question","name":"Can I turn a photo into ASCII art instead?","acceptedAnswer":{"@type":"Answer","text":"Yes, the image to ASCII converter on the homepage takes any photo and turns it into ASCII art in your browser, with 40 character styles to choose from."}}]}</script>
+
+<style>
+  :root {
+    --ia-bg:      #0a0a0c;
+    --ia-panel:   #0f0f13;
+    --ia-ink:     #0a0a0c;
+    --ia-fg:      #33ff33;
+    --ia-fg-80:   rgba(51, 255, 51, 0.80);
+    --ia-fg-50:   rgba(51, 255, 51, 0.50);
+    --ia-fg-40:   rgba(51, 255, 51, 0.40);
+    --ia-phos:    #57ff8f;
+    --ia-phos-38: rgba(87, 255, 143, 0.38);
+    --ia-phos-22: rgba(87, 255, 143, 0.22);
+    --ia-phos-16: rgba(87, 255, 143, 0.16);
+    --ia-amber:   #ff9d00;
+    --ia-amber-hi:#ffb433;
+    --ia-edge:    rgba(0, 255, 255, 0.15);
+    --ia-mute-62: rgba(255, 255, 255, 0.62);
+    --ia-mute-42: rgba(255, 255, 255, 0.42);
+    --ia-hair:    rgba(221, 221, 221, 0.10);
+    --ia-glow:    0 0 6px rgba(51, 255, 51, 0.55);
+    --ia-display: "GeistPixel-Square", ui-monospace, "SF Mono", Menlo, monospace;
+    --ia-mono:    ui-monospace, "SF Mono", Menlo, Monaco, "Courier New", monospace;
+  }
+  @font-face {
+    font-family: "GeistPixel-Square";
+    src: url("/landing-assets/fonts/GeistPixel-Square.woff2") format("woff2"),
+         url("/landing-assets/fonts/GeistPixel-Square.ttf") format("truetype");
+    font-weight: 400; font-style: normal; font-display: swap;
+  }
+
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0; background: var(--ia-bg); color: var(--ia-fg);
+    font-family: var(--ia-mono); font-size: 15px; line-height: 1.7;
+    -webkit-font-smoothing: antialiased;
+  }
+  /* scanline + vignette, same treatment as the homepage */
+  body::before {
+    content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 9;
+    background: repeating-linear-gradient(180deg, rgba(0,0,0,0) 0 2px, rgba(0,0,0,0.16) 2px 3px);
+    mix-blend-mode: multiply;
+  }
+  body::after {
+    content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 8;
+    background: radial-gradient(ellipse at center, rgba(0,0,0,0) 55%, rgba(0,0,0,0.55) 100%);
+  }
+  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+
+  .wrap { max-width: 1100px; margin: 0 auto; padding: 0 24px; }
+
+  /* ---- nav ---- */
+  .tta-nav {
+    display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    padding: 18px 0; border-bottom: 1px dashed var(--ia-phos-22);
+  }
+  .tta-brand {
+    font-family: var(--ia-display); font-size: 15px; letter-spacing: .06em;
+    color: var(--ia-fg); text-decoration: none; text-shadow: var(--ia-glow);
+  }
+  .tta-navlinks { display: flex; gap: 20px; font-size: 13px; }
+  .tta-navlinks a { color: var(--ia-mute-62); text-decoration: none; }
+  .tta-navlinks a:hover, .tta-navlinks a:focus-visible { color: var(--ia-fg); }
+
+  /* ---- hero ---- */
+  .tta-head { padding: 46px 0 26px; }
+  .tta-eyebrow {
+    font-family: var(--ia-display); font-size: 12px; letter-spacing: .16em;
+    text-transform: uppercase; color: var(--ia-phos); margin: 0 0 14px;
+  }
+  h1 {
+    font-family: var(--ia-display); font-size: clamp(26px, 4.4vw, 40px);
+    line-height: 1.18; margin: 0 0 12px; text-shadow: var(--ia-glow); font-weight: 400;
+  }
+  .tta-lede { color: var(--ia-mute-62); margin: 0; max-width: 62ch; }
+  .tta-lede code { color: var(--ia-phos); }
+
+  /* ---- tool ---- */
+  .tta-tool {
+    border: 1px solid var(--ia-phos-22); background: var(--ia-panel);
+    padding: 20px; margin: 8px 0 40px;
+  }
+  .tta-field { display: block; margin-bottom: 14px; }
+  .tta-label {
+    display: block; font-size: 12px; letter-spacing: .1em; text-transform: uppercase;
+    color: var(--ia-phos); margin-bottom: 6px;
+  }
+  #tta-text {
+    width: 100%; min-height: 74px; resize: vertical; background: var(--ia-bg);
+    color: var(--ia-fg); border: 1px solid var(--ia-phos-22); padding: 10px 12px;
+    font: inherit; outline: none;
+  }
+  #tta-text:focus { border-color: var(--ia-phos); }
+  .tta-controls { display: flex; flex-wrap: wrap; gap: 12px 18px; align-items: flex-end; }
+  .tta-controls select {
+    background: var(--ia-bg); color: var(--ia-fg); border: 1px solid var(--ia-phos-22);
+    padding: 8px 10px; font: inherit; font-size: 13px; cursor: pointer; outline: none;
+  }
+  .tta-controls select:focus { border-color: var(--ia-phos); }
+  .tta-out-wrap {
+    margin-top: 18px; border: 1px solid var(--ia-phos-16); background: var(--ia-bg);
+    overflow-x: auto;
+  }
+  #tta-out {
+    margin: 0; padding: 16px; color: var(--ia-fg); font-family: var(--ia-mono);
+    font-size: 13px; line-height: 1.05; white-space: pre; text-shadow: var(--ia-glow);
+  }
+  .tta-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
+  .tta-btn {
+    appearance: none; border: 1px solid var(--ia-phos-38); background: transparent;
+    color: var(--ia-fg); font: inherit; font-size: 13px; padding: 9px 16px;
+    cursor: pointer; transition: .15s;
+  }
+  .tta-btn:hover { border-color: var(--ia-phos); background: var(--ia-phos-16); }
+  .tta-btn:focus-visible { outline: 2px solid var(--ia-phos); outline-offset: 2px; }
+  .tta-btn--primary { border-color: var(--ia-amber); color: var(--ia-amber-hi); }
+  .tta-btn--primary:hover { background: rgba(255, 157, 0, .12); border-color: var(--ia-amber-hi); }
+  .tta-status { min-height: 1.4em; margin: 10px 0 0; font-size: 13px; color: var(--ia-phos); }
+  .tta-status--warn { color: var(--ia-amber-hi); }
+
+  /* ---- sections ---- */
+  section { padding: 34px 0; border-top: 1px dashed var(--ia-phos-22); }
+  h2 {
+    font-family: var(--ia-display); font-size: clamp(19px, 2.6vw, 25px); font-weight: 400;
+    margin: 0 0 14px; text-shadow: var(--ia-glow);
+  }
+  h3 { font-size: 15px; margin: 22px 0 6px; color: var(--ia-phos); font-weight: 400; }
+  p { max-width: 74ch; color: var(--ia-mute-62); }
+  p a, li a { color: var(--ia-fg); }
+  ul { max-width: 74ch; color: var(--ia-mute-62); padding-left: 1.1em; }
+  li { margin-bottom: 6px; }
+  li::marker { color: var(--ia-phos-38); }
+
+  /* ---- font gallery ---- */
+  .tta-gallery { display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); }
+  .tta-sample {
+    margin: 0; border: 1px solid var(--ia-hair); background: var(--ia-panel);
+    padding: 12px 14px; overflow-x: auto;
+  }
+  .tta-sample figcaption {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    margin-bottom: 8px;
+  }
+  .tta-sample-name { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--ia-phos); }
+  .tta-sample pre {
+    margin: 0; font-family: var(--ia-mono); font-size: 11px; line-height: 1.05;
+    white-space: pre; color: var(--ia-fg-80);
+  }
+  .tta-mini {
+    appearance: none; background: transparent; border: 1px solid var(--ia-phos-22);
+    color: var(--ia-mute-42); font: inherit; font-size: 11px; padding: 2px 8px; cursor: pointer;
+  }
+  .tta-mini:hover { color: var(--ia-fg); border-color: var(--ia-phos-38); }
+
+  /* ---- faq ---- */
+  .tta-qa { border-bottom: 1px dashed var(--ia-hair); padding: 12px 0; }
+  .tta-qa summary { cursor: pointer; color: var(--ia-fg); list-style: none; }
+  .tta-qa summary::-webkit-details-marker { display: none; }
+  .tta-qa summary::before { content: "$ "; color: var(--ia-phos); }
+  .tta-qa p { margin: 8px 0 0; }
+
+  footer {
+    border-top: 1px dashed var(--ia-phos-22); padding: 26px 0 40px;
+    font-size: 12px; color: var(--ia-mute-42);
+  }
+  footer a { color: var(--ia-mute-62); }
+
+  @media (max-width: 620px) {
+    .tta-controls { flex-direction: column; align-items: stretch; }
+    .tta-controls select { width: 100%; }
+  }
+</style>
+</head>
+<body>
+
+<div class="wrap">
+
+  <nav class="tta-nav">
+    <a class="tta-brand" href="/">image&nbsp;→&nbsp;ASCII</a>
+    <div class="tta-navlinks">
+      <a href="/">Image to ASCII</a>
+      <a href="/#usecases">Use cases</a>
+      <a href="/#faq">FAQ</a>
+    </div>
+  </nav>
+
+  <header class="tta-head">
+    <p class="tta-eyebrow">/ TEXT TO ASCII</p>
+    <h1>Text to ASCII art generator</h1>
+    <p class="tta-lede">Type anything, pick a FIGlet font, get a banner made of characters. Renders in your browser with the real <code>.flf</code> fonts, so the output matches what the original <code>figlet</code> command prints. Free, no signup, nothing uploaded.</p>
+  </header>
+
+  <div class="tta-tool">
+    <label class="tta-field">
+      <span class="tta-label">Your text</span>
+      <textarea id="tta-text" maxlength="200" spellcheck="false" placeholder="Hello">Hello</textarea>
+    </label>
+
+    <div class="tta-controls">
+      <label class="tta-field" style="margin:0">
+        <span class="tta-label">Font</span>
+        <select id="tta-font">
+            <optgroup label="Standard">
+              <option value="standard">Standard</option>
+              <option value="small">Small</option>
+              <option value="mini">Mini</option>
+              <option value="term">Term</option>
+            </optgroup>
+            <optgroup label="Slanted">
+              <option value="slant">Slant</option>
+              <option value="smslant">Smslant</option>
+              <option value="lean">Lean</option>
+            </optgroup>
+            <optgroup label="Block & 3D">
+              <option value="block">Block</option>
+              <option value="big">Big</option>
+              <option value="doom">Doom</option>
+              <option value="epic">Epic</option>
+            </optgroup>
+            <optgroup label="Shadow">
+              <option value="shadow">Shadow</option>
+              <option value="smshadow">Smshadow</option>
+            </optgroup>
+            <optgroup label="Script">
+              <option value="script">Script</option>
+              <option value="smscript">Smscript</option>
+            </optgroup>
+            <optgroup label="Novelty">
+              <option value="bubble">Bubble</option>
+              <option value="digital">Digital</option>
+            </optgroup>
+        </select>
+      </label>
+      <label class="tta-field" style="margin:0">
+        <span class="tta-label">Spacing</span>
+        <select id="tta-layout">
+          <option value="default">Font default</option>
+          <option value="full">Full width</option>
+          <option value="fitted">Fitted</option>
+          <option value="smush">Smushed</option>
+        </select>
+      </label>
+      <label class="tta-field" style="margin:0">
+        <span class="tta-label">Align</span>
+        <select id="tta-align">
+          <option value="left">Left</option>
+          <option value="center">Center</option>
+          <option value="right">Right</option>
+        </select>
+      </label>
+    </div>
+
+    <div class="tta-out-wrap"><pre id="tta-out"> _   _      _ _       
+| | | | ___| | | ___  
+| |_| |/ _ \ | |/ _ \ 
+|  _  |  __/ | | (_) |
+|_| |_|\___|_|_|\___/</pre></div>
+    <p class="tta-status" id="tta-status" role="status" aria-live="polite"></p>
+
+    <div class="tta-actions">
+      <button class="tta-btn tta-btn--primary" type="button" id="tta-copy">Copy</button>
+      <button class="tta-btn" type="button" id="tta-copy-code">Copy for Discord</button>
+      <button class="tta-btn" type="button" id="tta-txt">Download .txt</button>
+      <button class="tta-btn" type="button" id="tta-png">Download .png</button>
+    </div>
+  </div>
+
+  <section id="about">
+    <h2>What this text to ASCII art generator does</h2>
+    <p>ASCII art turns letters into pictures made of other letters. Each character you type is replaced by a much larger version of itself, drawn out of symbols like <code>/</code>, <code>\</code>, <code>_</code> and <code>|</code>. The word still reads normally, but it is built entirely from text you can copy and paste anywhere a monospace font is used.</p>
+    <p>The shapes come from FIGlet fonts, a format that has been around since 1991. Every font on this page is a real <code>.flf</code> file parsed in your browser, and the renderer implements the same spacing and smushing rules as the original figlet program, so what you see here is what figlet prints on a terminal.</p>
+  </section>
+
+  <section id="how">
+    <h2>Make an ASCII text banner in four steps</h2>
+    <h3>1. Type your text</h3>
+    <p>Short text works best. One or two words fills a terminal nicely; anything longer starts wrapping in most places you would paste it.</p>
+    <h3>2. Pick a FIGlet font</h3>
+    <p>Standard is the classic figlet look. Small and Mini fit into tighter spaces, Slant and Lean add motion, Block and Big read as headlines, and Script and Bubble are decorative.</p>
+    <h3>3. Adjust spacing and alignment</h3>
+    <p>Spacing controls how tightly letters pack together. Full width keeps every letter at its natural size, Fitted removes the gaps, and Smushed lets neighbouring letters share columns.</p>
+    <h3>4. Copy it out</h3>
+    <p>Copy as plain text, copy wrapped in a code fence for Discord and Slack, or download it as a .txt or .png file.</p>
+  </section>
+
+  <section id="fonts">
+    <h2>Every FIGlet font, rendered</h2>
+    <p>All 17 fonts are free for everyone, with no signup and no limit. Each sample below is the word <code>ASCII</code> rendered in that font.</p>
+    <div class="tta-gallery">
+        <figure class="tta-sample" id="font-standard">
+          <figcaption><span class="tta-sample-name">Standard</span><button class="tta-mini" type="button" data-copy-font="standard">copy</button></figcaption>
+          <pre>    _    ____   ____ ___ ___ 
+   / \  / ___| / ___|_ _|_ _|
+  / _ \ \___ \| |    | | | | 
+ / ___ \ ___) | |___ | | | | 
+/_/   \_\____/ \____|___|___|</pre>
+        </figure>
+        <figure class="tta-sample" id="font-small">
+          <figcaption><span class="tta-sample-name">Small</span><button class="tta-mini" type="button" data-copy-font="small">copy</button></figcaption>
+          <pre>   _   ___  ___ ___ ___ 
+  /_\ / __|/ __|_ _|_ _|
+ / _ \\__ \ (__ | | | | 
+/_/ \_\___/\___|___|___|</pre>
+        </figure>
+        <figure class="tta-sample" id="font-mini">
+          <figcaption><span class="tta-sample-name">Mini</span><button class="tta-mini" type="button" data-copy-font="mini">copy</button></figcaption>
+          <pre>     __ _______ 
+ /\ (_ /  |  |  
+/--\__)\__|__|_</pre>
+        </figure>
+        <figure class="tta-sample" id="font-term">
+          <figcaption><span class="tta-sample-name">Term</span><button class="tta-mini" type="button" data-copy-font="term">copy</button></figcaption>
+          <pre>ASCII</pre>
+        </figure>
+        <figure class="tta-sample" id="font-slant">
+          <figcaption><span class="tta-sample-name">Slant</span><button class="tta-mini" type="button" data-copy-font="slant">copy</button></figcaption>
+          <pre>    ___   _____ ______________
+   /   | / ___// ____/  _/  _/
+  / /| | \__ \/ /    / / / /  
+ / ___ |___/ / /____/ /_/ /   
+/_/  |_/____/\____/___/___/</pre>
+        </figure>
+        <figure class="tta-sample" id="font-smslant">
+          <figcaption><span class="tta-sample-name">Smslant</span><button class="tta-mini" type="button" data-copy-font="smslant">copy</button></figcaption>
+          <pre>   ___   _________________
+  / _ | / __/ ___/  _/  _/
+ / __ |_\ \/ /___/ /_/ /  
+/_/ |_/___/\___/___/___/</pre>
+        </figure>
+        <figure class="tta-sample" id="font-lean">
+          <figcaption><span class="tta-sample-name">Lean</span><button class="tta-mini" type="button" data-copy-font="lean">copy</button></figcaption>
+          <pre>                                                   
+      _/_/      _/_/_/    _/_/_/  _/_/_/  _/_/_/   
+   _/    _/  _/        _/          _/      _/      
+  _/_/_/_/    _/_/    _/          _/      _/       
+ _/    _/        _/  _/          _/      _/        
+_/    _/  _/_/_/      _/_/_/  _/_/_/  _/_/_/</pre>
+        </figure>
+        <figure class="tta-sample" id="font-block">
+          <figcaption><span class="tta-sample-name">Block</span><button class="tta-mini" type="button" data-copy-font="block">copy</button></figcaption>
+          <pre>                                              
+  _|_|      _|_|_|    _|_|_|  _|_|_|  _|_|_|  
+_|    _|  _|        _|          _|      _|    
+_|_|_|_|    _|_|    _|          _|      _|    
+_|    _|        _|  _|          _|      _|    
+_|    _|  _|_|_|      _|_|_|  _|_|_|  _|_|_|</pre>
+        </figure>
+        <figure class="tta-sample" id="font-big">
+          <figcaption><span class="tta-sample-name">Big</span><button class="tta-mini" type="button" data-copy-font="big">copy</button></figcaption>
+          <pre>           _____  _____ _____ _____ 
+    /\    / ____|/ ____|_   _|_   _|
+   /  \  | (___ | |      | |   | |  
+  / /\ \  \___ \| |      | |   | |  
+ / ____ \ ____) | |____ _| |_ _| |_ 
+/_/    \_\_____/ \_____|_____|_____|</pre>
+        </figure>
+        <figure class="tta-sample" id="font-doom">
+          <figcaption><span class="tta-sample-name">Doom</span><button class="tta-mini" type="button" data-copy-font="doom">copy</button></figcaption>
+          <pre>  ___   _____ _____ _____ _____ 
+ / _ \ /  ___/  __ \_   _|_   _|
+/ /_\ \\ `--.| /  \/ | |   | |  
+|  _  | `--. \ |     | |   | |  
+| | | |/\__/ / \__/\_| |_ _| |_ 
+\_| |_/\____/ \____/\___/ \___/</pre>
+        </figure>
+        <figure class="tta-sample" id="font-epic">
+          <figcaption><span class="tta-sample-name">Epic</span><button class="tta-mini" type="button" data-copy-font="epic">copy</button></figcaption>
+          <pre> _______  _______  _______ __________________
+(  ___  )(  ____ \(  ____ \\__   __/\__   __/
+| (   ) || (    \/| (    \/   ) (      ) (   
+| (___) || (_____ | |         | |      | |   
+|  ___  |(_____  )| |         | |      | |   
+| (   ) |      ) || |         | |      | |   
+| )   ( |/\____) || (____/\___) (______) (___
+|/     \|\_______)(_______/\_______/\_______/</pre>
+        </figure>
+        <figure class="tta-sample" id="font-shadow">
+          <figcaption><span class="tta-sample-name">Shadow</span><button class="tta-mini" type="button" data-copy-font="shadow">copy</button></figcaption>
+          <pre>    \     ___|   ___|_ _|_ _| 
+   _ \  \___ \  |      |   |  
+  ___ \       | |      |   |  
+_/    _\_____/ \____|___|___|</pre>
+        </figure>
+        <figure class="tta-sample" id="font-smshadow">
+          <figcaption><span class="tta-sample-name">Smshadow</span><button class="tta-mini" type="button" data-copy-font="smshadow">copy</button></figcaption>
+          <pre>   \    __|  __|_ _|_ _| 
+  _ \ \__ \ (     |   |  
+_/  _\____/\___|___|___|</pre>
+        </figure>
+        <figure class="tta-sample" id="font-script">
+          <figcaption><span class="tta-sample-name">Script</span><button class="tta-mini" type="button" data-copy-font="script">copy</button></figcaption>
+          <pre>  ___,         ___    _    _ 
+ /   |    ()  / (_)  | |  | |
+|    |    /\ |       | |  | |
+|    |   /  \|     _ |/ _ |/ 
+ \__/\_//(__/ \___/\_/\/\_/\/</pre>
+        </figure>
+        <figure class="tta-sample" id="font-smscript">
+          <figcaption><span class="tta-sample-name">Smscript</span><button class="tta-mini" type="button" data-copy-font="smscript">copy</button></figcaption>
+          <pre>  __,       __            
+ /  |   () / ()   |\   |\ 
+|   |   /\|     _ |/ _ |/ 
+ \_/\_//(_)\___/\_/\/\_/\/</pre>
+        </figure>
+        <figure class="tta-sample" id="font-bubble">
+          <figcaption><span class="tta-sample-name">Bubble</span><button class="tta-mini" type="button" data-copy-font="bubble">copy</button></figcaption>
+          <pre>  _   _   _   _   _  
+ / \ / \ / \ / \ / \ 
+( A | S | C | I | I )
+ \_/ \_/ \_/ \_/ \_/</pre>
+        </figure>
+        <figure class="tta-sample" id="font-digital">
+          <figcaption><span class="tta-sample-name">Digital</span><button class="tta-mini" type="button" data-copy-font="digital">copy</button></figcaption>
+          <pre>+-+-+-+-+-+
+|A|S|C|I|I|
++-+-+-+-+-+</pre>
+        </figure>
+    </div>
+  </section>
+
+  <section id="where">
+    <h2>Where ASCII text banners actually get used</h2>
+    <h3>GitHub READMEs</h3>
+    <p>A project name as an ASCII banner at the top of a README is a long-standing convention. Paste it inside a fenced code block so the spacing survives.</p>
+    <h3>Terminal MOTD and CLI splash screens</h3>
+    <p>Command line tools print an ASCII banner on startup. This is what figlet was written for in the first place.</p>
+    <h3>Discord and Slack</h3>
+    <p>Wrap the output in triple backticks. Without the code fence, the proportional chat font will break the alignment.</p>
+    <h3>Code comments and section dividers</h3>
+    <p>Large ASCII headings inside a long source file make sections findable when scrolling quickly.</p>
+  </section>
+
+  <section id="difference">
+    <h2>ASCII art, fancy Unicode text, and ASCII codes</h2>
+    <p>These three get searched for interchangeably but are different things. <strong>ASCII art</strong> is a picture drawn out of text characters, which is what this page makes. <strong>Fancy Unicode text</strong> swaps each letter for a lookalike from another Unicode block, so it stays one character per letter and often breaks screen readers. <strong>ASCII codes</strong> are the numbers a computer stores characters as, like 65 for the letter A. If you came here for a character-to-number lookup, this is not that tool.</p>
+  </section>
+
+  <section id="image">
+    <h2>Want to convert a photo instead?</h2>
+    <p>This page turns text into banners. To turn a picture into ASCII art, use the <a href="/">image to ASCII converter</a> on the homepage. It runs the same way, entirely in your browser, with 40 character styles and PNG export. You can also describe an image and let AI generate one first.</p>
+  </section>
+
+  <section id="faq">
+    <h2>Common questions</h2>
+    <details class="tta-qa"><summary>What is a FIGlet font?</summary>
+      <p>FIGlet is a program from 1991 that draws large letters out of ordinary characters. A FIGlet font is a <code>.flf</code> file describing how to draw each character. This page renders those same files directly in your browser.</p></details>
+    <details class="tta-qa"><summary>Is it free? Do I need an account?</summary>
+      <p>Completely free, no signup, no watermark, no limit. Every font is available to everyone.</p></details>
+    <details class="tta-qa"><summary>How do I put ASCII art in a GitHub README?</summary>
+      <p>Generate the banner, copy it, then paste it inside a fenced code block in your README.md. The code fence is what preserves the spacing.</p></details>
+    <details class="tta-qa"><summary>Why does my ASCII art look broken when I paste it?</summary>
+      <p>It only holds its shape in a monospace font where every character has the same width. Paste it into a code block rather than as plain chat text.</p></details>
+    <details class="tta-qa"><summary>Can I use the output commercially?</summary>
+      <p>Yes. What you generate is yours to use, personally or commercially.</p></details>
+    <details class="tta-qa"><summary>Does it work with other languages?</summary>
+      <p>FIGlet fonts cover the standard English characters, digits and punctuation. Accented and non-Latin characters have no shapes defined and render as blanks.</p></details>
+  </section>
+
+  <footer>
+    <p>ASCII conversion runs entirely in your browser. Nothing you type is uploaded.</p>
+    <p>FIGlet fonts by Glenn Chappell, Ian Chai, John Cowan and others, used under their terms which permit modification with attribution. Font comment blocks ship intact in <a href="/assets/figfonts/standard.flf">the .flf files</a>.</p>
+    <p><a href="/">Image to ASCII</a> · <a href="/#faq">FAQ</a></p>
+  </footer>
+
+</div>
+
+<script type="module">
+  import { parseFont, render } from '/assets/figlet.js';
+
+  const $ = (id) => document.getElementById(id);
+  const els = {
+    text: $('tta-text'), font: $('tta-font'), layout: $('tta-layout'),
+    align: $('tta-align'), out: $('tta-out'), status: $('tta-status'),
+  };
+
+  function track(name, params) {
+    try { if (window.gtag) window.gtag('event', name, params || {}); } catch (e) { /* noop */ }
+  }
+
+  const cache = new Map();
+  async function loadFont(name) {
+    if (cache.has(name)) return cache.get(name);
+    // .flf glyph data carries Latin-1 bytes; r.text() would mangle them into U+FFFD.
+    const buf = await (await fetch(`/assets/figfonts/${name}.flf`)).arrayBuffer();
+    const font = parseFont(new TextDecoder('iso-8859-1').decode(buf));
+    cache.set(name, font);
+    return font;
+  }
+
+  const LAYOUTS = {
+    default: (f) => undefined,
+    full:    () => 0,
+    fitted:  () => 64,
+    smush:   () => 128,
+  };
+
+  function align(text, mode) {
+    if (mode === 'left') return text;
+    const lines = text.split('\n');
+    const width = Math.max(...lines.map((l) => l.length));
+    return lines.map((l) => {
+      const pad = width - l.length;
+      return mode === 'center' ? ' '.repeat(Math.floor(pad / 2)) + l : ' '.repeat(pad) + l;
+    }).join('\n');
+  }
+
+  let current = '';
+  async function draw() {
+    const raw = els.text.value;
+    const name = els.font.value;
+    let font;
+    try {
+      font = await loadFont(name);
+    } catch (e) {
+      els.status.textContent = 'Could not load that font. Check your connection and try again.';
+      els.status.classList.add('tta-status--warn');
+      return;
+    }
+    const layout = LAYOUTS[els.layout.value](font);
+
+    // render() swallows newlines, so split and render each line separately.
+    const blocks = raw.split('\n').map((line) => render(line, font, layout));
+    current = align(blocks.join('\n').replace(/\s+$/, ''), els.align.value);
+    els.out.textContent = current;
+
+    // Characters outside the font's repertoire render as blanks with no error.
+    const unsupported = [...raw].filter((c) => c !== '\n' && c.charCodeAt(0) > 126);
+    els.status.classList.toggle('tta-status--warn', unsupported.length > 0);
+    els.status.textContent = unsupported.length
+      ? `FIGlet fonts have no shapes for ${[...new Set(unsupported)].slice(0, 6).join(' ')} — those render blank.`
+      : '';
+  }
+
+  let timer;
+  const debounced = () => { clearTimeout(timer); timer = setTimeout(draw, 90); };
+  els.text.addEventListener('input', debounced);
+  els.font.addEventListener('change', () => { track('figlet_font_change', { font: els.font.value }); draw(); });
+  els.layout.addEventListener('change', draw);
+  els.align.addEventListener('change', draw);
+
+  async function copy(text, label, event) {
+    try {
+      await navigator.clipboard.writeText(text);
+      els.status.classList.remove('tta-status--warn');
+      els.status.textContent = label;
+      track(event, { font: els.font.value });
+    } catch (e) {
+      els.status.classList.add('tta-status--warn');
+      els.status.textContent = 'Copy failed — your browser blocked clipboard access.';
+    }
+  }
+
+  $('tta-copy').addEventListener('click', () => copy(current, 'Copied.', 'figlet_copy'));
+  $('tta-copy-code').addEventListener('click', () => {
+    const wrapped = '```\n' + current + '\n```';
+    copy(wrapped, wrapped.length > 2000 ? 'Copied — over Discord’s 2000 character limit, trim it.' : 'Copied with code fence.', 'figlet_copy_discord');
+  });
+
+  function saveBlob(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = filename; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  $('tta-txt').addEventListener('click', () => {
+    track('figlet_download_txt', { font: els.font.value });
+    saveBlob(new Blob([current], { type: 'text/plain;charset=utf-8' }), 'ascii-text.txt');
+  });
+
+  $('tta-png').addEventListener('click', () => {
+    track('figlet_download_png', { font: els.font.value });
+    const lines = current.split('\n');
+    const fs = 16, cw = fs * 0.6, lh = fs * 1.05;
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.ceil(Math.max(...lines.map((l) => l.length)) * cw) + 32);
+    canvas.height = Math.ceil(lines.length * lh) + 32;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#0a0a0c';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.font = `${fs}px ui-monospace, Menlo, monospace`;
+    ctx.textBaseline = 'top';
+    ctx.fillStyle = '#33ff33';
+    lines.forEach((l, i) => ctx.fillText(l, 16, 16 + i * lh));
+    canvas.toBlob((b) => saveBlob(b, 'ascii-text.png'));
+  });
+
+  document.querySelectorAll('[data-copy-font]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const pre = btn.closest('figure').querySelector('pre');
+      await copy(pre.textContent, `Copied the ${btn.dataset.copyFont} sample.`, 'figlet_copy_sample');
+    });
+  });
+
+  draw();
+</script>
+
+</body>
+</html>
