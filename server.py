@@ -317,6 +317,20 @@ def upsert_user(sub: str, email: str, name: str, image: str) -> str:
 # which was load-tested at 40 threads for exactly 3 grants.
 REGISTER_GIFT = int(env_value("REGISTER_GIFT_CREDITS", "10"))
 GENERATE_COST = int(env_value("GENERATE_COST_CREDITS", "1"))
+
+# Paid tier = scale, not format. A single export in any format stays free, so
+# the homepage's "free, no signup" promise and the SEO landing pages keep
+# working; what costs credits is doing it twenty times at once (batch) or at
+# print resolution (4x).
+BATCH_COST = int(env_value("BATCH_COST_CREDITS", "1"))        # per image
+HIRES_COST = int(env_value("HIRES_COST_CREDITS", "1"))        # per export
+BATCH_MAX = int(env_value("BATCH_MAX_IMAGES", "50"))
+
+# Off by default, and it must stay off until Stripe is in live mode. Charging
+# for exports while checkout can only take test cards walks the visitor into a
+# dead end: spend the ten welcome credits, then find no way to buy more. Flip
+# EXPORT_PAYWALL=1 in the same change that ships the live keys.
+PAYWALL_ON = env_value("EXPORT_PAYWALL", "") == "1"
 _credit_lock = threading.Lock()
 
 
@@ -946,6 +960,49 @@ async def stripe_webhook(request: Request):
     return {"ok": True, "credited": credits}
 
 
+class ExportRequest(BaseModel):
+    kind: str
+    count: int = 1
+
+
+@app.post("/api/export/authorize")
+def export_authorize(req: ExportRequest, request: Request):
+    """Charge for a scale export and report the new balance.
+
+    Metering, not enforcement. The whole ASCII engine runs in the browser
+    because the homepage promises nothing is ever uploaded, so anyone reading
+    the source can call the export functions directly and skip this. Moving the
+    work server-side would buy real enforcement at the cost of that promise —
+    the wrong trade for a tool whose main selling point is privacy. So this
+    bills the honest path and leaves the bypass open, deliberately.
+    """
+    # Belt and braces: a cached copy of the old JS must not be able to bill
+    # anyone after the paywall has been switched back off.
+    if not PAYWALL_ON:
+        return {"ok": True, "spent": 0, "credits": None, "paywall": False}
+
+    user = current_user(request)
+    if not user:
+        raise HTTPException(401, "Sign in to use batch and 4x export.")
+
+    if req.kind == "batch":
+        if req.count < 1 or req.count > BATCH_MAX:
+            raise HTTPException(400, f"Batch size must be 1-{BATCH_MAX} images.")
+        cost, what = BATCH_COST * req.count, f"Batch export ({req.count} images)"
+    elif req.kind == "hires":
+        cost, what = HIRES_COST, "4x hi-res export"
+    else:
+        raise HTTPException(400, "Unknown export kind.")
+
+    if not credits_consume(user["id"], cost, what):
+        raise HTTPException(
+            402,
+            f"Not enough credits — this costs {cost}. "
+            f"You have {credits_balance(user['id'])}.",
+        )
+    return {"ok": True, "spent": cost, "credits": credits_balance(user["id"])}
+
+
 @app.get("/api/me")
 def api_me(request: Request):
     user = current_user(request)
@@ -954,6 +1011,14 @@ def api_me(request: Request):
         "user": user,
         "credits": credits_balance(user["id"]) if user else None,
         "google_configured": bool(GOOGLE_CLIENT_ID),
+        # The UI prices the buttons from these rather than hard-coding numbers
+        # that would drift the moment an env var changes.
+        "paywall": PAYWALL_ON,
+        "costs": {"batch_per_image": BATCH_COST, "hires": HIRES_COST, "batch_max": BATCH_MAX},
+        "packs": [
+            {"price_id": pid, "credits": n}
+            for pid, n in sorted(CREDIT_PACKS.items(), key=lambda kv: kv[1])
+        ],
     }
 
 

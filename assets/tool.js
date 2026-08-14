@@ -551,6 +551,15 @@
 
   async function batchConvert(files) {
     const total = files.length;
+    const max = ((account && account.costs) || {}).batch_max || 50;
+    if (total > max) {
+      setStatus(`Batch export takes up to ${max} images at a time — you dropped ${total}.`, true);
+      return;
+    }
+    // Checked before any work happens, then charged for what was actually
+    // produced: an unreadable file should not cost anything.
+    if (!(await passesGate('batch', total))) return;
+
     const entries = [];
     const used = new Set();
     let failed = 0;
@@ -588,14 +597,22 @@
     }
 
     if (!entries.length) {
-      setStatus('None of those files could be converted.', true);
+      setStatus('None of those files could be converted — nothing was charged.', true);
       return;
     }
+    // Bill for delivered images only, and only hand over the ZIP once the
+    // server confirms the debit.
+    const billed = total - failed;
+    if (account && account.paywall) {
+      setStatus(`Charging ${priceHint(costOf('batch', billed))}…`);
+      if (!(await charge('batch', billed))) return;
+    }
+
     track('batch_export', { files: total, failed: failed });
     saveBlob(makeZip(entries), 'ascii-batch.zip');
     setStatus(
       failed
-        ? `Done — ${total - failed} converted, ${failed} skipped (unreadable).`
+        ? `Done — ${billed} converted, ${failed} skipped (unreadable, not charged).`
         : `Done — ${total} images, PNG and text for each.`
     );
   }
@@ -666,14 +683,17 @@
     saveBlob(new Blob([html], { type: 'text/html;charset=utf-8' }), 'ascii-art.html');
   }
 
-  function exportHiRes() {
+  async function exportHiRes() {
     if (!lastResult) return;
+    if (!(await passesGate('hires', 1))) return;
+    if (account && account.paywall && !(await charge('hires', 1))) return;
     // Re-render at 4x the glyph size rather than upscaling the canvas, so the
     // characters stay crisp instead of turning into blurry pixels.
     const big = document.createElement('canvas');
     renderToCanvas(lastResult, big, Object.assign(opts(), { fontSize: 48 }));
     track('export_hires', { width: big.width, height: big.height });
     big.toBlob((b) => saveBlob(b, 'ascii-art-4x.png'));
+    setStatus('4x PNG exported.');
   }
 
   // ---- exports ----
@@ -692,23 +712,136 @@
     catch (e) { setStatus('Copy failed — your browser blocked clipboard access.', true); }
   }
 
-  /* ---- account strip ----
+  /* ---- account + credits ----
      Rendered only when the server says Google sign-in is actually configured,
      so a half-configured deploy shows nothing rather than a button that 503s. */
-  async function initAccount() {
-    const host = document.getElementById('ia-account');
-    if (!host) return;
-    let me;
-    try { me = await (await fetch('/api/me')).json(); }
-    catch (e) { return; }
-    if (!me.google_configured) return;
+  let account = null;   // last /api/me response
 
-    if (me.signed_in && me.user) {
-      const who = me.user.name || me.user.email || 'Signed in';
+  async function refreshAccount() {
+    try { account = await (await fetch('/api/me')).json(); }
+    catch (e) { account = null; }
+    return account;
+  }
+
+  function costOf(kind, count) {
+    const c = (account && account.costs) || {};
+    return kind === 'batch' ? (c.batch_per_image || 1) * (count || 1) : (c.hires || 1);
+  }
+
+  /* Advisory only — the server is what actually decides. This exists so we can
+     refuse before the browser spends thirty seconds converting a folder the
+     visitor cannot pay for. */
+  function affordable(cost) {
+    return !!(account && account.signed_in && (account.credits || 0) >= cost);
+  }
+
+  function priceHint(cost) {
+    return cost + (cost === 1 ? ' credit' : ' credits');
+  }
+
+  /* Charges for a scale export. Returns true only when the server confirms the
+     debit, so a refused payment can never hand over the file. */
+  async function charge(kind, count) {
+    let r, body;
+    try {
+      r = await fetch('/api/export/authorize', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind: kind, count: count || 1 }),
+      });
+      body = await r.json().catch(() => ({}));
+    } catch (e) {
+      setStatus('Network error — nothing was charged.', true);
+      return false;
+    }
+    if (r.ok) {
+      if (account) account.credits = body.credits;
+      renderAccount();
+      track('export_charged', { kind: kind, spent: body.spent });
+      return true;
+    }
+    setStatus(body.detail || 'Could not authorise this export.', true);
+    if (r.status === 401) track('export_gate_signin', { kind: kind });
+    if (r.status === 402) { track('export_gate_credits', { kind: kind }); openPacks(); }
+    return false;
+  }
+
+  /* Gate shared by batch and 4x: signed out -> point at sign-in, short on
+     credits -> open the pack menu. Both messages name the price, because
+     "sign in to continue" with no number attached reads like a dark pattern. */
+  async function passesGate(kind, count) {
+    // A drop can beat initAccount()'s /api/me to the punch. Without this the
+    // gate would see a null account, read it as "billing not configured" and
+    // hand the export over free to whoever is fast with a mouse.
+    if (!account) await refreshAccount();
+    const cost = costOf(kind, count);
+    const what = kind === 'batch' ? 'Batch export' : '4x export';
+    // Paywall off, unconfigured, or /api/me unreachable: the feature ships
+    // free rather than becoming unusable.
+    if (!account || !account.google_configured || !account.paywall) return true;
+    if (!account.signed_in) {
+      setStatus(`${what} costs ${priceHint(cost)} — sign in to use it. Single exports stay free.`, true);
+      track('export_gate_signin', { kind: kind });
+      return false;
+    }
+    if (!affordable(cost)) {
+      setStatus(`${what} costs ${priceHint(cost)}, you have ${account.credits || 0}.`, true);
+      track('export_gate_credits', { kind: kind });
+      openPacks();
+      return false;
+    }
+    return true;
+  }
+
+  function openPacks() {
+    const menu = document.getElementById('ia-packs');
+    if (menu) menu.hidden = false;
+  }
+
+  async function buyPack(priceId) {
+    setStatus('Opening checkout…');
+    try {
+      const r = await fetch('/api/checkout/credits', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ price_id: priceId }),
+      });
+      const body = await r.json().catch(() => ({}));
+      if (!r.ok || !body.url) { setStatus(body.detail || 'Checkout is unavailable right now.', true); return; }
+      track('checkout_start', { price_id: priceId });
+      location.href = body.url;
+    } catch (e) { setStatus('Could not reach checkout.', true); }
+  }
+
+  function renderAccount() {
+    const host = document.getElementById('ia-account');
+    if (!host || !account || !account.google_configured) return;
+
+    if (account.signed_in && account.user) {
+      const who = account.user.name || account.user.email || 'Signed in';
+      const packs = account.packs || [];
       host.innerHTML =
-        '<span class="ia-account-who"></span><button type="button" class="ia-account-btn" id="ia-signout">sign out</button>';
+        '<span class="ia-account-who"></span>' +
+        '<span class="ia-account-credits" id="ia-credits"></span>' +
+        (packs.length ? '<button type="button" class="ia-account-btn" id="ia-buy">buy credits</button>' : '') +
+        '<button type="button" class="ia-account-btn" id="ia-signout">sign out</button>' +
+        (packs.length ? '<span class="ia-packs" id="ia-packs" hidden></span>' : '');
       host.querySelector('.ia-account-who').textContent = who;
-      host.hidden = false;
+      document.getElementById('ia-credits').textContent =
+        (account.credits || 0) + ' credits';
+
+      if (packs.length) {
+        const menu = document.getElementById('ia-packs');
+        packs.forEach((p) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'ia-account-btn';
+          b.textContent = p.credits + ' credits';
+          b.addEventListener('click', () => buyPack(p.price_id));
+          menu.appendChild(b);
+        });
+        document.getElementById('ia-buy').addEventListener('click', () => {
+          menu.hidden = !menu.hidden;
+        });
+      }
       document.getElementById('ia-signout').addEventListener('click', async () => {
         track('sign_out', {});
         try { await fetch('/api/auth/logout', { method: 'POST' }); } catch (e) { /* noop */ }
@@ -716,8 +849,42 @@
       });
     } else {
       host.innerHTML = '<a class="ia-account-btn" href="/api/auth/google">sign in with Google</a>';
-      host.hidden = false;
       host.querySelector('a').addEventListener('click', () => track('sign_in_start', {}));
+    }
+    host.hidden = false;
+  }
+
+  async function initAccount() {
+    if (!document.getElementById('ia-account')) return;
+    await refreshAccount();
+    renderAccount();
+    labelPaidButtons();
+
+    // Coming back from Stripe: the webhook may land either side of the
+    // redirect, so re-read the balance instead of trusting the query string.
+    const q = new URLSearchParams(location.search).get('purchase');
+    if (q === 'success') {
+      setStatus('Payment received — credits are being added.');
+      track('purchase_return', { result: 'success' });
+      setTimeout(async () => { await refreshAccount(); renderAccount(); }, 2500);
+    } else if (q === 'cancelled') {
+      setStatus('Checkout cancelled — nothing was charged.');
+      track('purchase_return', { result: 'cancelled' });
+    }
+  }
+
+  /* Price the paid buttons from the server's numbers so they never drift from
+     what the visitor is actually charged. */
+  function labelPaidButtons() {
+    if (!account || !account.google_configured || !account.paywall) return;
+    const hires = document.getElementById('tool-hires');
+    if (hires) hires.title = '4x hi-res PNG — ' + priceHint(costOf('hires'));
+    const hint = document.getElementById('tool-batch-hint');
+    if (hint) {
+      const per = (account.costs || {}).batch_per_image || 1;
+      hint.textContent =
+        'Drop several images at once for a ZIP — ' + priceHint(per) + ' per image.';
+      hint.hidden = false;
     }
   }
 

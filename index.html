@@ -250,6 +250,16 @@
     cursor: pointer; text-decoration: none; white-space: nowrap;
   }
   .ia-account-btn:hover { background: var(--ia-phos-16); border-color: var(--ia-phos); }
+  .ia-account-credits { color: var(--ia-phos); font-size: .78rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  /* Anchored to the strip so the menu drops under the button instead of
+     shoving the header links sideways when it opens. */
+  .ia-account { position: relative; }
+  .ia-packs {
+    position: absolute; top: calc(100% + 6px); right: 0; z-index: 20;
+    display: flex; flex-direction: column; gap: 4px; padding: 6px;
+    background: var(--ia-bg); border: 1px solid var(--ia-phos-38);
+  }
+  .ia-packs[hidden] { display: none; }
   .ia-navlinks {
     display: flex; align-items: center; gap: 36px;
     font-family: var(--ia-mono); font-size: 14px; line-height: 20px;
@@ -843,6 +853,7 @@
   .tool__drop-icon { width: 34px; height: 34px; margin-bottom: 12px; opacity: .85; }
   .tool__drop-title { display: block; font-size: 1.02rem; font-weight: 600; color: #fff; }
   .tool__drop-sub { display: block; font-size: .82rem; color: rgba(255,255,255,.45); margin-top: 3px; }
+  .tool__batch-hint { font-size: .78rem; color: rgba(255,255,255,.45); margin: 8px 0 0; text-align: center; }
   .tool__drop--over .tool__drop-icon { transform: translateY(-2px); }
 
   .tool__ai { display: flex; flex-direction: column; gap: 12px; }
@@ -1020,6 +1031,7 @@
     <div class="tool__panel" data-panel="upload">
       <input type="file" id="tool-file" accept="image/*" multiple hidden>
       <div id="tool-drop" class="tool__drop" tabindex="0" role="button" aria-label="Upload an image"><svg class="tool__drop-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg><span class="tool__drop-title">Drop an image here</span><span class="tool__drop-sub">or click to browse — JPG, PNG, WebP</span></div>
+      <p class="tool__batch-hint" id="tool-batch-hint" hidden></p>
     </div>
     <div class="tool__panel" data-panel="ai" hidden>
       <div class="tool__ai">
