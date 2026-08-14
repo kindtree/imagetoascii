@@ -442,6 +442,108 @@ def credits_refund(user_id: str, amount: int, description: str) -> None:
     credits_add(user_id, amount, "REFUND", description)
 
 
+# ---------------------------------------------------------------- stripe ----
+# No SDK: a Checkout Session is a form POST and signature verification is plain
+# HMAC-SHA256, both of which the standard library covers. Keeps this file's
+# zero-dependency property intact.
+STRIPE_SECRET_KEY = env_value("STRIPE_SECRET_KEY")
+STRIPE_WEBHOOK_SECRET = env_value("STRIPE_WEBHOOK_SECRET")
+STRIPE_API = "https://api.stripe.com/v1"
+SITE_URL = env_value("SITE_URL", "https://imagetoascii.app")
+
+# price_id -> credits granted. Set from env so prices can change without a deploy.
+CREDIT_PACKS = {
+    env_value("STRIPE_PRICE_SMALL"): int(env_value("STRIPE_PACK_SMALL_CREDITS", "50")),
+    env_value("STRIPE_PRICE_LARGE"): int(env_value("STRIPE_PACK_LARGE_CREDITS", "200")),
+}
+CREDIT_PACKS.pop("", None)
+
+# Stripe retries a failed delivery for up to three days, and may send the same
+# event twice even on success, so duplicate arrivals are normal traffic rather
+# than an anomaly. Three independent guards, because double-crediting is
+# indistinguishable from giving money away.
+def _billing_db() -> sqlite3.Connection:
+    conn = _user_db()
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS webhook_event ("
+        "  event_id TEXT PRIMARY KEY,"
+        "  provider TEXT NOT NULL,"
+        "  processed_at TEXT NOT NULL)"
+    )
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS payment ("
+        "  id TEXT PRIMARY KEY,"
+        "  user_id TEXT NOT NULL,"
+        "  provider TEXT NOT NULL,"
+        "  scene TEXT NOT NULL,"
+        "  price_id TEXT,"
+        "  session_id TEXT,"
+        "  invoice_id TEXT UNIQUE,"      # <- the last line of defence
+        "  amount_total INTEGER,"
+        "  currency TEXT,"
+        "  status TEXT NOT NULL,"
+        "  created_at TEXT NOT NULL)"
+    )
+    return conn
+
+
+def _stripe_post(path: str, fields: list[tuple[str, str]]) -> dict:
+    """POST to Stripe. Fields are a list, not a dict: Stripe's nested syntax
+    (line_items[0][price]) repeats keys, which a dict cannot express."""
+    if not STRIPE_SECRET_KEY:
+        raise HTTPException(503, "Payments are not configured on this server.")
+    body = urllib.parse.urlencode(fields).encode()
+    req = urllib.request.Request(
+        STRIPE_API + path, data=body, method="POST",
+        headers={
+            "Authorization": "Bearer " + STRIPE_SECRET_KEY,
+            "Content-Type": "application/x-www-form-urlencoded",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=25) as r:
+            return json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode("utf-8", "replace")[:300]
+        print(f"[stripe] {path} failed: {detail}")
+        raise HTTPException(502, "Payment provider rejected the request.")
+
+
+def verify_stripe_signature(payload: bytes, header: str, tolerance: int = 300) -> bool:
+    """Verify a Stripe-Signature header.
+
+    Header shape: t=<unix>,v1=<hex>[,v1=<hex>][,v0=<hex>]
+    signed_payload = "<t>.<raw body>", HMAC-SHA256 keyed with the endpoint secret.
+
+    Only v1 is honoured — v0 exists for test fixtures and accepting any scheme
+    would be a downgrade attack. Several v1 values can be present while a secret
+    is being rolled, so any match counts. The timestamp is inside the signed
+    material, so an attacker cannot move it; comparing it against now() is what
+    stops a captured-and-replayed payload.
+    """
+    if not STRIPE_WEBHOOK_SECRET:
+        return False
+    ts = None
+    sigs: list[str] = []
+    for part in header.split(","):
+        key, _, value = part.strip().partition("=")
+        if key == "t":
+            ts = value
+        elif key == "v1":
+            sigs.append(value)
+    if not ts or not sigs:
+        return False
+    try:
+        age = abs(int(datetime.datetime.now(datetime.timezone.utc).timestamp()) - int(ts))
+    except ValueError:
+        return False
+    if age > tolerance:
+        return False
+    signed = ts.encode() + b"." + payload
+    expected = hmac.new(STRIPE_WEBHOOK_SECRET.encode(), signed, "sha256").hexdigest()
+    return any(hmac.compare_digest(expected, s) for s in sigs)
+
+
 # ------------------------------------------------------------- turnstile ----
 TURNSTILE_SECRET = env_value("TURNSTILE_SECRET")
 # The site key is public by design (it ships in the HTML); only the secret is
@@ -755,6 +857,93 @@ def auth_google_callback(request: Request, code: str = "", state: str = ""):
     )
     resp.delete_cookie(STATE_COOKIE, path="/")
     return resp
+
+
+class CheckoutRequest(BaseModel):
+    price_id: str
+
+
+@app.post("/api/checkout/credits")
+def checkout_credits(req: CheckoutRequest, request: Request):
+    """Hand the visitor a Stripe-hosted payment page."""
+    user = current_user(request)
+    if not user:
+        raise HTTPException(401, "Sign in before buying credits.")
+    credits = CREDIT_PACKS.get(req.price_id)
+    if not credits:
+        raise HTTPException(400, "Unknown credit pack.")
+
+    session = _stripe_post("/checkout/sessions", [
+        ("mode", "payment"),
+        ("line_items[0][price]", req.price_id),
+        ("line_items[0][quantity]", "1"),
+        ("success_url", f"{SITE_URL}/?purchase=success"),
+        ("cancel_url", f"{SITE_URL}/?purchase=cancelled"),
+        ("customer_email", user["email"]),
+        # Carried back on the webhook. client_reference_id survives even if
+        # metadata is stripped, so the user is identifiable either way.
+        ("client_reference_id", user["id"]),
+        ("metadata[user_id]", user["id"]),
+        ("metadata[credits]", str(credits)),
+        ("metadata[price_id]", req.price_id),
+    ])
+    return {"url": session.get("url"), "session_id": session.get("id")}
+
+
+@app.post("/api/webhooks/stripe")
+async def stripe_webhook(request: Request):
+    # Raw bytes, not a parsed-and-re-serialised body: any reformatting changes
+    # the signed material and verification fails.
+    payload = await request.body()
+    if not verify_stripe_signature(payload, request.headers.get("stripe-signature", "")):
+        raise HTTPException(400, "Invalid signature.")
+
+    event = json.loads(payload)
+    event_id = event.get("id", "")
+
+    # Guard 2: the same event id never gets processed twice.
+    with closing(_billing_db()) as conn, conn:
+        try:
+            conn.execute(
+                "INSERT INTO webhook_event (event_id, provider, processed_at) VALUES (?, 'stripe', ?)",
+                (event_id, _now_iso()),
+            )
+        except sqlite3.IntegrityError:
+            return {"ok": True, "duplicate": True}
+
+    if event.get("type") != "checkout.session.completed":
+        return {"ok": True, "ignored": event.get("type")}
+
+    obj = (event.get("data") or {}).get("object") or {}
+    if obj.get("payment_status") != "paid":
+        return {"ok": True, "unpaid": True}
+
+    meta = obj.get("metadata") or {}
+    user_id = meta.get("user_id") or obj.get("client_reference_id") or ""
+    credits = int(meta.get("credits") or 0)
+    invoice_id = obj.get("payment_intent") or obj.get("id") or ""
+    if not user_id or credits <= 0:
+        print(f"[stripe] session {obj.get('id')} lacks user/credits metadata")
+        return {"ok": True, "skipped": "missing metadata"}
+
+    # Guard 3: invoice_id is UNIQUE. Even if both guards above were bypassed,
+    # the ledger refuses to record the same payment twice.
+    with closing(_billing_db()) as conn, conn:
+        try:
+            conn.execute(
+                "INSERT INTO payment (id, user_id, provider, scene, price_id, session_id, "
+                "invoice_id, amount_total, currency, status, created_at) "
+                "VALUES (?, ?, 'stripe', 'credit', ?, ?, ?, ?, ?, 'paid', ?)",
+                (base64.urlsafe_b64encode(os.urandom(12)).decode().rstrip("="),
+                 user_id, meta.get("price_id", ""), obj.get("id", ""), invoice_id,
+                 obj.get("amount_total"), obj.get("currency"), _now_iso()),
+            )
+        except sqlite3.IntegrityError:
+            return {"ok": True, "duplicate_invoice": True}
+
+    credits_add(user_id, credits, "PURCHASE", f"Credit pack ({credits})", invoice_id=invoice_id)
+    print(f"[stripe] credited {credits} to {user_id} for {invoice_id}")
+    return {"ok": True, "credited": credits}
 
 
 @app.get("/api/me")
