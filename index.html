@@ -242,6 +242,14 @@
     font-weight: 600; font-size: 1.1rem; color: var(--ia-white);
     white-space: nowrap; letter-spacing: 0.01em;
   }
+  .ia-account { display: inline-flex; align-items: center; gap: 10px; font-size: .82rem; }
+  .ia-account-who { color: var(--ia-mute-62); max-width: 18ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ia-account-btn {
+    appearance: none; background: transparent; border: 1px solid var(--ia-phos-38);
+    color: var(--ia-fg); font: inherit; font-size: .78rem; padding: 3px 10px;
+    cursor: pointer; text-decoration: none; white-space: nowrap;
+  }
+  .ia-account-btn:hover { background: var(--ia-phos-16); border-color: var(--ia-phos); }
   .ia-navlinks {
     display: flex; align-items: center; gap: 36px;
     font-family: var(--ia-mono); font-size: 14px; line-height: 20px;
@@ -921,6 +929,7 @@
       <img class="ia-brand-mark" src="/assets/brand/logo.png" alt="" width="28" height="28"><span class="ia-brand-word">Image&nbsp;to&nbsp;ASCII</span>
     </a>
     <nav class="ia-navlinks" aria-label="Primary">
+      <span class="ia-account" id="ia-account" hidden></span>
       <a class="ia-navlink" href="/text-to-ascii-art">text to ascii</a>
       <a class="ia-navlink" href="#usecases">usecases</a>
       <a class="ia-navlink" href="#faq">faq</a>

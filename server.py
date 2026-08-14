@@ -31,7 +31,7 @@ from contextlib import closing
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -204,6 +204,101 @@ def seconds_until_utc_midnight() -> int:
         hour=0, minute=0, second=0, microsecond=0
     )
     return int((tomorrow - now).total_seconds())
+
+
+# ------------------------------------------------------------------ auth ----
+# Google is the only identity provider on purpose. Supporting passwords would
+# drag in storage, reset flows, verification mail and credential-stuffing
+# defence — which is the actual bulk of an auth system, none of it differentiating.
+GOOGLE_CLIENT_ID = env_value("GOOGLE_CLIENT_ID")
+GOOGLE_CLIENT_SECRET = env_value("GOOGLE_CLIENT_SECRET")
+GOOGLE_REDIRECT_URI = env_value(
+    "GOOGLE_REDIRECT_URI", "https://imagetoascii.app/api/auth/google/callback"
+)
+GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
+GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
+GOOGLE_USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo"
+
+# Signing key for session cookies. Generated per boot when unset, which means
+# a restart logs everyone out — fine before the secret is configured, not after.
+SESSION_SECRET = env_value("SESSION_SECRET") or base64.b64encode(os.urandom(32)).decode()
+SESSION_COOKIE = "ia_session"
+SESSION_MAX_AGE = 60 * 60 * 24 * 30
+STATE_COOKIE = "ia_oauth_state"
+
+USER_DB = env_value("USER_DB", str(ROOT / "data" / "app.db"))
+
+
+def _user_db() -> sqlite3.Connection:
+    Path(USER_DB).parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(USER_DB, timeout=5)
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS app_user ("
+        "  id TEXT PRIMARY KEY,"
+        "  email TEXT NOT NULL UNIQUE,"
+        # Google's stable subject id. Emails change hands; sub does not, so it
+        # is the join key even though email is what people recognise.
+        "  google_sub TEXT NOT NULL UNIQUE,"
+        "  name TEXT,"
+        "  image TEXT,"
+        "  created_at TEXT NOT NULL,"
+        "  last_login_at TEXT)"
+    )
+    return conn
+
+
+def _sign(value: str) -> str:
+    mac = hmac.new(SESSION_SECRET.encode(), value.encode(), "sha256").hexdigest()[:32]
+    return f"{value}.{mac}"
+
+
+def _unsign(signed: str) -> str | None:
+    if not signed or "." not in signed:
+        return None
+    value, _, mac = signed.rpartition(".")
+    expected = hmac.new(SESSION_SECRET.encode(), value.encode(), "sha256").hexdigest()[:32]
+    return value if hmac.compare_digest(mac, expected) else None
+
+
+def current_user(request: Request) -> dict | None:
+    raw = _unsign(request.cookies.get(SESSION_COOKIE, ""))
+    if not raw:
+        return None
+    user_id, _, issued = raw.partition("|")
+    try:
+        if int(issued) + SESSION_MAX_AGE < int(datetime.datetime.now().timestamp()):
+            return None
+    except ValueError:
+        return None
+    with closing(_user_db()) as conn:
+        row = conn.execute(
+            "SELECT id, email, name, image FROM app_user WHERE id = ?", (user_id,)
+        ).fetchone()
+    if not row:
+        return None
+    return {"id": row[0], "email": row[1], "name": row[2], "image": row[3]}
+
+
+def upsert_user(sub: str, email: str, name: str, image: str) -> str:
+    now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    with closing(_user_db()) as conn, conn:
+        row = conn.execute(
+            "SELECT id FROM app_user WHERE google_sub = ?", (sub,)
+        ).fetchone()
+        if row:
+            conn.execute(
+                "UPDATE app_user SET email = ?, name = ?, image = ?, last_login_at = ? WHERE id = ?",
+                (email, name, image, now, row[0]),
+            )
+            return row[0]
+        user_id = base64.urlsafe_b64encode(os.urandom(12)).decode().rstrip("=")
+        conn.execute(
+            "INSERT INTO app_user (id, email, google_sub, name, image, created_at, last_login_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (user_id, email, sub, name, image, now, now),
+        )
+        return user_id
 
 
 # ------------------------------------------------------------- turnstile ----
@@ -434,6 +529,86 @@ def status(task_id: str):
     """Fast, non-blocking poll. → {status:'processing'} or {status:'completed',image}
     or {status:'failed',error}. Each call returns in well under a second."""
     return apimart_poll_once(task_id)
+
+
+@app.get("/api/auth/google")
+def auth_google_start():
+    """Kick off the OAuth dance."""
+    if not GOOGLE_CLIENT_ID:
+        raise HTTPException(503, "Google sign-in is not configured on this server.")
+    state = base64.urlsafe_b64encode(os.urandom(18)).decode().rstrip("=")
+    params = urllib.parse.urlencode({
+        "client_id": GOOGLE_CLIENT_ID,
+        "redirect_uri": GOOGLE_REDIRECT_URI,
+        "response_type": "code",
+        "scope": "openid email profile",
+        "state": state,
+        "prompt": "select_account",
+    })
+    resp = RedirectResponse(f"{GOOGLE_AUTH_URL}?{params}", status_code=302)
+    # The state is echoed back by Google; comparing it to this cookie is what
+    # stops an attacker from feeding us a code they obtained elsewhere.
+    resp.set_cookie(
+        STATE_COOKIE, _sign(state), max_age=600, httponly=True,
+        secure=True, samesite="lax", path="/",
+    )
+    return resp
+
+
+@app.get("/api/auth/google/callback")
+def auth_google_callback(request: Request, code: str = "", state: str = ""):
+    expected = _unsign(request.cookies.get(STATE_COOKIE, ""))
+    if not code or not state or not expected or not hmac.compare_digest(state, expected):
+        raise HTTPException(400, "Sign-in could not be verified. Start again from the site.")
+
+    body = urllib.parse.urlencode({
+        "code": code,
+        "client_id": GOOGLE_CLIENT_ID,
+        "client_secret": GOOGLE_CLIENT_SECRET,
+        "redirect_uri": GOOGLE_REDIRECT_URI,
+        "grant_type": "authorization_code",
+    }).encode()
+    try:
+        req = urllib.request.Request(GOOGLE_TOKEN_URL, data=body, method="POST")
+        with urllib.request.urlopen(req, timeout=20) as r:
+            tokens = json.loads(r.read())
+        info_req = urllib.request.Request(
+            GOOGLE_USERINFO_URL,
+            headers={"Authorization": "Bearer " + tokens["access_token"]},
+        )
+        with urllib.request.urlopen(info_req, timeout=20) as r:
+            info = json.loads(r.read())
+    except Exception as exc:
+        print(f"[auth] google exchange failed: {exc}")
+        raise HTTPException(502, "Google sign-in failed. Try again.")
+
+    if not info.get("email_verified", True):
+        raise HTTPException(403, "That Google account has an unverified email.")
+
+    user_id = upsert_user(
+        info["sub"], info.get("email", ""), info.get("name", ""), info.get("picture", "")
+    )
+    issued = int(datetime.datetime.now().timestamp())
+    resp = RedirectResponse("/?signed_in=1", status_code=302)
+    resp.set_cookie(
+        SESSION_COOKIE, _sign(f"{user_id}|{issued}"), max_age=SESSION_MAX_AGE,
+        httponly=True, secure=True, samesite="lax", path="/",
+    )
+    resp.delete_cookie(STATE_COOKIE, path="/")
+    return resp
+
+
+@app.get("/api/me")
+def api_me(request: Request):
+    user = current_user(request)
+    return {"signed_in": bool(user), "user": user, "google_configured": bool(GOOGLE_CLIENT_ID)}
+
+
+@app.post("/api/auth/logout")
+def auth_logout():
+    resp = JSONResponse({"ok": True})
+    resp.delete_cookie(SESSION_COOKIE, path="/")
+    return resp
 
 
 # Extensionless URLs for the content pages. StaticFiles(html=True) only

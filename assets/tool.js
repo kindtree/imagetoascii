@@ -482,6 +482,35 @@
     catch (e) { setStatus('Copy failed — your browser blocked clipboard access.', true); }
   }
 
+  /* ---- account strip ----
+     Rendered only when the server says Google sign-in is actually configured,
+     so a half-configured deploy shows nothing rather than a button that 503s. */
+  async function initAccount() {
+    const host = document.getElementById('ia-account');
+    if (!host) return;
+    let me;
+    try { me = await (await fetch('/api/me')).json(); }
+    catch (e) { return; }
+    if (!me.google_configured) return;
+
+    if (me.signed_in && me.user) {
+      const who = me.user.name || me.user.email || 'Signed in';
+      host.innerHTML =
+        '<span class="ia-account-who"></span><button type="button" class="ia-account-btn" id="ia-signout">sign out</button>';
+      host.querySelector('.ia-account-who').textContent = who;
+      host.hidden = false;
+      document.getElementById('ia-signout').addEventListener('click', async () => {
+        track('sign_out', {});
+        try { await fetch('/api/auth/logout', { method: 'POST' }); } catch (e) { /* noop */ }
+        location.reload();
+      });
+    } else {
+      host.innerHTML = '<a class="ia-account-btn" href="/api/auth/google">sign in with Google</a>';
+      host.hidden = false;
+      host.querySelector('a').addEventListener('click', () => track('sign_in_start', {}));
+    }
+  }
+
   // ---- init ----
   function init() {
     [
@@ -529,6 +558,8 @@
     });
     // Which of the 40 ramps people actually pick decides what we build next.
     els.charset.addEventListener('change', () => track('charset_change', { charset: els.charset.value }));
+    initAccount();
+
     els.download.addEventListener('click', downloadPng);
     els.copy.addEventListener('click', copyText);
   }
