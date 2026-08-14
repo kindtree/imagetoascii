@@ -466,6 +466,82 @@
     }
   }
 
+  /* ---- extended export formats ----
+     These are the paid tier in the plan (export quality/format/scale), but
+     until checkout exists they ship free. They are the reason to sign in. */
+  function saveBlob(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = filename; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function exportSvg() {
+    if (!lastResult) return;
+    const fs = 12, cw = fs * 0.6, lh = fs;
+    const w = Math.ceil(lastResult.cols * cw);
+    const h = Math.ceil(lastResult.rows * lh);
+    const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const rows = lastResult.lines.map((line, y) =>
+      `<text x="0" y="${(y * lh + fs * 0.8).toFixed(1)}" xml:space="preserve">${esc(line)}</text>`
+    ).join('\n');
+    // Vector output: unlike the PNG this stays sharp at any size, which is the
+    // point for posters and print.
+    const svg =
+      `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">\n` +
+      `<rect width="100%" height="100%" fill="#040406"/>\n` +
+      `<g font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="${fs}" fill="#e8fff4">\n` +
+      rows + `\n</g>\n</svg>\n`;
+    track('export_svg', { charset: els.charset.value, columns: lastResult.cols });
+    saveBlob(new Blob([svg], { type: 'image/svg+xml' }), 'ascii-art.svg');
+  }
+
+  function exportAnsi() {
+    if (!lastResult) return;
+    const colour = els.color.checked;
+    const out = lastResult.lines.map((line, y) => {
+      if (!colour) return line;
+      let s = '';
+      for (let x = 0; x < line.length; x++) {
+        const c = lastResult.colorRows[y][x];
+        s += c ? `\x1b[38;2;${c[0]};${c[1]};${c[2]}m${line[x]}` : line[x];
+      }
+      return s + '\x1b[0m';        // reset per line or the colour bleeds on
+    }).join('\n');
+    track('export_ansi', { colour: colour });
+    saveBlob(new Blob([out + '\n'], { type: 'text/plain;charset=utf-8' }), 'ascii-art.ans');
+  }
+
+  function exportHtml() {
+    if (!lastResult) return;
+    const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const body = els.color.checked
+      ? lastResult.lines.map((line, y) => {
+          let s = '';
+          for (let x = 0; x < line.length; x++) {
+            const c = lastResult.colorRows[y][x];
+            s += c ? `<span style="color:rgb(${c[0]},${c[1]},${c[2]})">${esc(line[x])}</span>` : esc(line[x]);
+          }
+          return s;
+        }).join('\n')
+      : esc(lastResult.text);
+    const html =
+      '<pre style="background:#040406;color:#e8fff4;font:12px/1 ui-monospace,Menlo,monospace;' +
+      'padding:16px;overflow:auto">' + body + '</pre>\n';
+    track('export_html', { colour: els.color.checked });
+    saveBlob(new Blob([html], { type: 'text/html;charset=utf-8' }), 'ascii-art.html');
+  }
+
+  function exportHiRes() {
+    if (!lastResult) return;
+    // Re-render at 4x the glyph size rather than upscaling the canvas, so the
+    // characters stay crisp instead of turning into blurry pixels.
+    const big = document.createElement('canvas');
+    renderToCanvas(lastResult, big, Object.assign(opts(), { fontSize: 48 }));
+    track('export_hires', { width: big.width, height: big.height });
+    big.toBlob((b) => saveBlob(b, 'ascii-art-4x.png'));
+  }
+
   // ---- exports ----
   function downloadPng() {
     if (!lastResult) return;
@@ -561,6 +637,11 @@
     initAccount();
 
     els.download.addEventListener('click', downloadPng);
+    const bind = (id, fn) => { const el = document.getElementById(id); if (el) el.addEventListener('click', fn); };
+    bind('tool-hires', exportHiRes);
+    bind('tool-svg', exportSvg);
+    bind('tool-html', exportHtml);
+    bind('tool-ansi', exportAnsi);
     els.copy.addEventListener('click', copyText);
   }
 
