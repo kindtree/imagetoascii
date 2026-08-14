@@ -519,10 +519,14 @@ _/  _\____/\___|___|___|</pre>
   }
 
   const LAYOUTS = {
-    default: (f) => undefined,
+    default: () => undefined,
     full:    () => 0,
     fitted:  () => 64,
-    smush:   () => 128,
+    // Controlled smushing: keep the font's own smushing rules (low 6 bits) and
+    // force smushing on. This is what `figlet -S` does. Dropping the rule bits
+    // and sending a bare 128 gives universal smushing instead, which is a
+    // different, more aggressive mode and does not match figlet's output.
+    smush:   (f) => (f.layout & 63) | 128,
   };
 
   function align(text, mode) {
