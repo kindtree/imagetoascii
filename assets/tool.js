@@ -241,6 +241,82 @@
     try { if (window.turnstile && tsWidgetId !== null) window.turnstile.reset(tsWidgetId); } catch (e) { /* noop */ }
   }
 
+  /* ---- suggest settings from the image itself ----
+     Deliberately local. Sending the picture to a vision model would read the
+     image better, but the whole promise of this page is that the file never
+     leaves the device, and picking a ramp is a statistics problem anyway:
+     what matters is the brightness distribution and how much fine detail
+     there is, both of which are cheap to measure here. */
+  function analyseImage(img) {
+    const W = 96;
+    const H = Math.max(1, Math.round(W * (img.naturalHeight || img.height) / (img.naturalWidth || img.width)));
+    const c = document.createElement('canvas');
+    c.width = W; c.height = H;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(img, 0, 0, W, H);
+    const px = ctx.getImageData(0, 0, W, H).data;
+
+    const lum = new Float32Array(W * H);
+    let sum = 0;
+    for (let i = 0, p = 0; i < px.length; i += 4, p++) {
+      const l = (0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2]) / 255;
+      lum[p] = l; sum += l;
+    }
+    const mean = sum / lum.length;
+
+    let varSum = 0;
+    for (let p = 0; p < lum.length; p++) { const d = lum[p] - mean; varSum += d * d; }
+    const contrast = Math.sqrt(varSum / lum.length);
+
+    // Mean absolute gradient: a proxy for how much fine detail is present.
+    let edge = 0, n = 0;
+    for (let y = 0; y < H - 1; y++) {
+      for (let x = 0; x < W - 1; x++) {
+        const p = y * W + x;
+        edge += Math.abs(lum[p] - lum[p + 1]) + Math.abs(lum[p] - lum[p + W]);
+        n += 2;
+      }
+    }
+    const detail = n ? edge / n : 0;
+
+    return { mean, contrast, detail };
+  }
+
+  function suggestSettings(stats) {
+    const { mean, contrast, detail } = stats;
+    const why = [];
+
+    // The canvas is dark with light glyphs, so a mostly-dark photo maps to
+    // mostly blank space. Inverting puts the ink where the subject is.
+    const invert = mean < 0.38;
+    if (invert) why.push('mostly dark, so inverting puts the ink on the subject');
+
+    let charset;
+    if (contrast < 0.14) { charset = 'detailed'; why.push('low contrast needs a long ramp to separate tones'); }
+    else if (contrast > 0.30) { charset = 'blocks'; why.push('strong contrast reads well as solid blocks'); }
+    else { charset = 'standard'; why.push('balanced contrast suits the standard ramp'); }
+
+    // Fine detail needs columns to survive; flat images just get noisy.
+    let columns;
+    if (detail > 0.08) { columns = 220; why.push('lots of fine detail, so more columns'); }
+    else if (detail < 0.03) { columns = 110; why.push('smooth image, fewer columns keeps it clean'); }
+    else { columns = 160; }
+
+    return { charset, invert, columns, why };
+  }
+
+  function applySuggestion(img) {
+    let s;
+    try { s = suggestSettings(analyseImage(img)); }
+    catch (e) { return; }               // tainted canvas or similar — just skip
+    els.charset.value = s.charset;
+    els.invert.checked = s.invert;
+    els.res.value = String(s.columns);
+    track('auto_tune', { charset: s.charset, invert: s.invert, columns: s.columns });
+    setStatus('Auto-tuned: ' + s.why[0] + '. Adjust anything below.');
+    return s;
+  }
+
   // ---- state + DOM ----
   const $ = (id) => document.getElementById(id);
   const els = {};
@@ -271,8 +347,12 @@
     img.crossOrigin = 'anonymous';
     img.onload = function () {
       currentImage = img;
+      // Pick sensible controls before the first render, so what the visitor
+      // sees is already the good version rather than a muddy default they
+      // have to rescue by hand.
+      const tuned = applySuggestion(img);
       rerender();
-      setStatus('');
+      if (!tuned) setStatus('');
       els.result.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     };
     img.onerror = function () { setStatus('Could not load that image.', true); };
