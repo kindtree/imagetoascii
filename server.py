@@ -291,14 +291,155 @@ def upsert_user(sub: str, email: str, name: str, image: str) -> str:
                 "UPDATE app_user SET email = ?, name = ?, image = ?, last_login_at = ? WHERE id = ?",
                 (email, name, image, now, row[0]),
             )
-            return row[0]
-        user_id = base64.urlsafe_b64encode(os.urandom(12)).decode().rstrip("=")
+            user_id, is_new = row[0], False
+        else:
+            user_id = base64.urlsafe_b64encode(os.urandom(12)).decode().rstrip("=")
+            conn.execute(
+                "INSERT INTO app_user (id, email, google_sub, name, image, created_at, last_login_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (user_id, email, sub, name, image, now, now),
+            )
+            is_new = True
+    if is_new and REGISTER_GIFT > 0:
+        # Outside the transaction above: credits_add opens its own connection,
+        # and nesting them on the same sqlite file would deadlock on the lock.
+        credits_add(user_id, REGISTER_GIFT, "REGISTER_GIFT", "Welcome credits")
+    return user_id
+
+
+# --------------------------------------------------------------- credits ----
+# Ledger design follows MkSaaS's schema (invoice_id UNIQUE for webhook
+# idempotency, remaining_amount per lot for FIFO) but NOT its consumeCredits,
+# which reads the balance, updates lots, re-reads and writes back what it read
+# with no transaction or lock. Two concurrent requests both pass that check and
+# the second write clobbers the first, so one credit buys two actions. The
+# atomic conditional debit below is the same shape as quota_consume above,
+# which was load-tested at 40 threads for exactly 3 grants.
+REGISTER_GIFT = int(env_value("REGISTER_GIFT_CREDITS", "10"))
+GENERATE_COST = int(env_value("GENERATE_COST_CREDITS", "1"))
+_credit_lock = threading.Lock()
+
+
+def _credit_db() -> sqlite3.Connection:
+    conn = _user_db()
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS user_credit ("
+        "  user_id TEXT PRIMARY KEY,"
+        "  current_credits INTEGER NOT NULL DEFAULT 0,"
+        "  updated_at TEXT NOT NULL)"
+    )
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS credit_transaction ("
+        "  id TEXT PRIMARY KEY,"
+        "  user_id TEXT NOT NULL,"
+        "  type TEXT NOT NULL,"
+        "  amount INTEGER NOT NULL,"
+        "  remaining_amount INTEGER,"
+        "  description TEXT,"
+        "  invoice_id TEXT,"
+        "  expiration_date TEXT,"
+        "  created_at TEXT NOT NULL)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_ct_user_fifo "
+        "ON credit_transaction (user_id, expiration_date, created_at)"
+    )
+    return conn
+
+
+def _now_iso() -> str:
+    return datetime.datetime.now(datetime.timezone.utc).isoformat()
+
+
+def credits_balance(user_id: str) -> int:
+    with closing(_credit_db()) as conn:
+        row = conn.execute(
+            "SELECT current_credits FROM user_credit WHERE user_id = ?", (user_id,)
+        ).fetchone()
+    return row[0] if row else 0
+
+
+def credits_add(user_id: str, amount: int, ctype: str, description: str = "",
+                invoice_id: str | None = None, expires_days: int | None = None) -> None:
+    """Credit an account and open a new lot for FIFO consumption."""
+    if amount <= 0:
+        return
+    expiry = None
+    if expires_days:
+        expiry = (datetime.datetime.now(datetime.timezone.utc)
+                  + datetime.timedelta(days=expires_days)).isoformat()
+    with _credit_lock, closing(_credit_db()) as conn, conn:
         conn.execute(
-            "INSERT INTO app_user (id, email, google_sub, name, image, created_at, last_login_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (user_id, email, sub, name, image, now, now),
+            "INSERT INTO user_credit (user_id, current_credits, updated_at) VALUES (?, ?, ?) "
+            "ON CONFLICT (user_id) DO UPDATE SET "
+            "  current_credits = current_credits + excluded.current_credits, updated_at = excluded.updated_at",
+            (user_id, amount, _now_iso()),
         )
-        return user_id
+        conn.execute(
+            "INSERT INTO credit_transaction "
+            "(id, user_id, type, amount, remaining_amount, description, invoice_id, expiration_date, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (base64.urlsafe_b64encode(os.urandom(12)).decode().rstrip("="),
+             user_id, ctype, amount, amount, description, invoice_id, expiry, _now_iso()),
+        )
+
+
+def credits_consume(user_id: str, amount: int, description: str) -> bool:
+    """Atomic debit. False when the balance is short; never partially spends."""
+    if amount <= 0:
+        return True
+    now = _now_iso()
+    with _credit_lock, closing(_credit_db()) as conn, conn:
+        cur = conn.execute(
+            "UPDATE user_credit SET current_credits = current_credits - ?, updated_at = ? "
+            "WHERE user_id = ? AND current_credits >= ?",
+            (amount, now, user_id, amount),
+        )
+        if cur.rowcount == 0:
+            return False
+
+        # Allocate against the oldest unexpired lots first.
+        rows = conn.execute(
+            "SELECT id, remaining_amount FROM credit_transaction "
+            " WHERE user_id = ? AND remaining_amount > 0 "
+            "   AND (expiration_date IS NULL OR expiration_date > ?) "
+            " ORDER BY expiration_date IS NULL, expiration_date, created_at",
+            (user_id, now),
+        ).fetchall()
+
+        left = amount
+        for tx_id, remaining in rows:
+            if left <= 0:
+                break
+            take = min(remaining, left)
+            conn.execute(
+                "UPDATE credit_transaction SET remaining_amount = remaining_amount - ? WHERE id = ?",
+                (take, tx_id),
+            )
+            left -= take
+
+        if left > 0:
+            # The balance row and the lots disagree. Put the money back rather
+            # than hand out credits no lot backs, and make the inconsistency loud.
+            conn.execute(
+                "UPDATE user_credit SET current_credits = current_credits + ? WHERE user_id = ?",
+                (amount, user_id),
+            )
+            print(f"[credits] ledger inconsistent for {user_id}: short by {left}")
+            return False
+
+        conn.execute(
+            "INSERT INTO credit_transaction (id, user_id, type, amount, description, created_at) "
+            "VALUES (?, ?, 'USAGE', ?, ?, ?)",
+            (base64.urlsafe_b64encode(os.urandom(12)).decode().rstrip("="),
+             user_id, -amount, description, now),
+        )
+    return True
+
+
+def credits_refund(user_id: str, amount: int, description: str) -> None:
+    """Give credits back when the paid action never happened."""
+    credits_add(user_id, amount, "REFUND", description)
 
 
 # ------------------------------------------------------------- turnstile ----
@@ -505,6 +646,24 @@ def generate(req: GenerateRequest, request: Request):
     if not verify_turnstile(req.turnstile_token or "", ident):
         raise HTTPException(403, "Human verification failed. Reload the page and try again.")
 
+    # Signed-in visitors spend credits; everyone else keeps the anonymous daily
+    # allowance exactly as before. The anonymous path is untouched on purpose —
+    # the homepage promises unlimited free conversion and no signup.
+    user = current_user(request)
+    if user:
+        if not credits_consume(user["id"], GENERATE_COST, "AI image generation"):
+            raise HTTPException(
+                402,
+                f"Not enough credits — this costs {GENERATE_COST}. "
+                f"You have {credits_balance(user['id'])}.",
+            )
+        try:
+            task_id = apimart_submit(prompt, req.size or "1:1")
+        except Exception:
+            credits_refund(user["id"], GENERATE_COST, "Generation failed upstream")
+            raise
+        return {"task_id": task_id, "credits": credits_balance(user["id"])}
+
     allowed, remaining = quota_consume(ident)
     if not allowed:
         raise HTTPException(
@@ -601,7 +760,12 @@ def auth_google_callback(request: Request, code: str = "", state: str = ""):
 @app.get("/api/me")
 def api_me(request: Request):
     user = current_user(request)
-    return {"signed_in": bool(user), "user": user, "google_configured": bool(GOOGLE_CLIENT_ID)}
+    return {
+        "signed_in": bool(user),
+        "user": user,
+        "credits": credits_balance(user["id"]) if user else None,
+        "google_configured": bool(GOOGLE_CLIENT_ID),
+    }
 
 
 @app.post("/api/auth/logout")
