@@ -466,6 +466,140 @@
     }
   }
 
+  /* ---- minimal ZIP writer ----
+     Store mode, no compression: the payloads are PNGs, which are already
+     deflated, so compressing again costs CPU and saves nothing. Hand-rolled
+     because pulling in JSZip would break this file's zero-dependency rule for
+     roughly 90 lines of well-specified format. */
+  const CRC_TABLE = (function () {
+    const t = new Uint32Array(256);
+    for (let i = 0; i < 256; i++) {
+      let c = i;
+      for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+      t[i] = c >>> 0;
+    }
+    return t;
+  })();
+
+  function crc32(bytes) {
+    let c = 0xFFFFFFFF;
+    for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xFF] ^ (c >>> 8);
+    return (c ^ 0xFFFFFFFF) >>> 0;
+  }
+
+  function makeZip(entries) {
+    const enc = new TextEncoder();
+    const chunks = [];
+    const central = [];
+    let offset = 0;
+
+    const u16 = (n) => [n & 0xFF, (n >>> 8) & 0xFF];
+    const u32 = (n) => [n & 0xFF, (n >>> 8) & 0xFF, (n >>> 16) & 0xFF, (n >>> 24) & 0xFF];
+
+    // MS-DOS packed date/time, written into both headers (they must agree).
+    // Leaving it zero is legal but lists as 1980-00-00, which reads like a
+    // corrupt archive to anyone who looks at it.
+    const now = new Date();
+    const dosTime = (now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1);
+    const dosDate = ((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate();
+
+    for (const e of entries) {
+      const name = enc.encode(e.name);
+      const crc = crc32(e.data);
+      // Local file header. Version 20, no flags, method 0 (stored).
+      const local = [].concat(
+        u32(0x04034B50), u16(20), u16(0), u16(0), u16(dosTime), u16(dosDate),
+        u32(crc), u32(e.data.length), u32(e.data.length),
+        u16(name.length), u16(0)
+      );
+      chunks.push(new Uint8Array(local), name, e.data);
+
+      central.push([].concat(
+        u32(0x02014B50), u16(20), u16(20), u16(0), u16(0), u16(dosTime), u16(dosDate),
+        u32(crc), u32(e.data.length), u32(e.data.length),
+        u16(name.length), u16(0), u16(0), u16(0), u16(0), u32(0), u32(offset)
+      ).concat(Array.from(name)));
+
+      offset += local.length + name.length + e.data.length;
+    }
+
+    const dirBytes = central.reduce((a, c) => a.concat(c), []);
+    const end = [].concat(
+      u32(0x06054B50), u16(0), u16(0),
+      u16(entries.length), u16(entries.length),
+      u32(dirBytes.length), u32(offset), u16(0)
+    );
+    chunks.push(new Uint8Array(dirBytes), new Uint8Array(end));
+    return new Blob(chunks, { type: 'application/zip' });
+  }
+
+  function loadImage(file) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      const url = URL.createObjectURL(file);
+      img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('decode failed')); };
+      img.src = url;
+    });
+  }
+
+  function canvasBytes(canvas) {
+    return new Promise((resolve) => {
+      canvas.toBlob((b) => b.arrayBuffer().then((a) => resolve(new Uint8Array(a))));
+    });
+  }
+
+  async function batchConvert(files) {
+    const total = files.length;
+    const entries = [];
+    const used = new Set();
+    let failed = 0;
+
+    for (let i = 0; i < total; i++) {
+      const file = files[i];
+      setStatus(`Converting ${i + 1} of ${total}…`);
+      try {
+        const img = await loadImage(file);
+        // Each image gets its own tuned settings — a batch is rarely uniform,
+        // and one global setting would ruin half of them.
+        const s = suggestSettings(analyseImage(img));
+        const result = imageToAscii(img, {
+          columns: s.columns, charset: CHARSETS[s.charset], invert: s.invert,
+          color: els.color.checked,
+        });
+        const canvas = document.createElement('canvas');
+        renderToCanvas(result, canvas, { fontSize: 12, bg: '#040406', fg: '#e8fff4', color: els.color.checked });
+
+        const stem = (file.name || ('image-' + (i + 1))).replace(/\.[^.]+$/, '').replace(/[^\w\-. ]+/g, '_');
+        // Two files can share a name once the extension is stripped (a.png and
+        // a.webp), and a ZIP with duplicate entries opens to fewer files than
+        // it claims. Counting alone isn't enough: the "a-2" we invent could
+        // itself be a real filename in the same batch, so keep bumping until
+        // the name is actually free.
+        let base = stem, n = 1;
+        while (used.has(base)) base = stem + '-' + (++n);
+        used.add(base);
+
+        entries.push({ name: base + '.png', data: await canvasBytes(canvas) });
+        entries.push({ name: base + '.txt', data: new TextEncoder().encode(result.text) });
+      } catch (e) {
+        failed++;
+      }
+    }
+
+    if (!entries.length) {
+      setStatus('None of those files could be converted.', true);
+      return;
+    }
+    track('batch_export', { files: total, failed: failed });
+    saveBlob(makeZip(entries), 'ascii-batch.zip');
+    setStatus(
+      failed
+        ? `Done — ${total - failed} converted, ${failed} skipped (unreadable).`
+        : `Done — ${total} images, PNG and text for each.`
+    );
+  }
+
   /* ---- extended export formats ----
      These are the paid tier in the plan (export quality/format/scale), but
      until checkout exists they ship free. They are the reason to sign in. */
@@ -611,17 +745,20 @@
     // upload
     els.drop.addEventListener('click', () => els.file.click());
     els.file.addEventListener('change', (e) => {
-      const f = e.target.files && e.target.files[0];
-      if (f) { track('upload_image', { source: 'browse' }); loadFromSrc(URL.createObjectURL(f)); }
+      const list = e.target.files;
+      if (!list || !list.length) return;
+      if (list.length > 1) { batchConvert(Array.from(list)); return; }
+      track('upload_image', { source: 'browse' });
+      loadFromSrc(URL.createObjectURL(list[0]));
     });
     ['dragover', 'dragenter'].forEach((ev) => els.drop.addEventListener(ev, (e) => { e.preventDefault(); els.drop.classList.add('tool__drop--over'); }));
     ['dragleave', 'drop'].forEach((ev) => els.drop.addEventListener(ev, (e) => { e.preventDefault(); els.drop.classList.remove('tool__drop--over'); }));
     els.drop.addEventListener('drop', (e) => {
-      const f = e.dataTransfer.files && e.dataTransfer.files[0];
-      if (f && f.type.startsWith('image/')) {
-        track('upload_image', { source: 'drop' });
-        loadFromSrc(URL.createObjectURL(f));
-      }
+      const imgs = Array.from(e.dataTransfer.files || []).filter((f) => f.type.startsWith('image/'));
+      if (!imgs.length) return;
+      if (imgs.length > 1) { batchConvert(imgs); return; }
+      track('upload_image', { source: 'drop' });
+      loadFromSrc(URL.createObjectURL(imgs[0]));
     });
 
     // ai
