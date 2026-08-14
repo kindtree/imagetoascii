@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <script async src="https://www.googletagmanager.com/gtag/js?id=G-FPCZ2927BQ"></script>
+  <script>
+    window.dataLayer = window.dataLayer || [];
+    function gtag(){dataLayer.push(arguments);}
+    gtag('js', new Date());
+    gtag('config', 'G-FPCZ2927BQ');
+  </script>
+  <title>Image to ASCII in Python — Working Code, No Dependencies Beyond Pillow</title>
+  <meta name="description" content="Convert an image to ASCII art in Python with a short, runnable script. Explains the brightness ramp, the character aspect ratio fix and contrast stretching.">
+  <link rel="canonical" href="https://imagetoascii.app/image-to-ascii-python">
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="32x32" href="/assets/brand/favicon-32.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/assets/brand/apple-touch-icon.png">
+  <meta property="og:title" content="Image to ASCII in Python — Working Code">
+  <meta property="og:description" content="A short, runnable Python script that turns any image into ASCII art, with the two mistakes that make output look wrong explained.">
+  <meta property="og:image" content="https://imagetoascii.app/og.jpg">
+  <meta property="og:type" content="article">
+  <meta property="og:url" content="https://imagetoascii.app/image-to-ascii-python">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Image to ASCII in Python — Working Code">
+  <meta name="twitter:description" content="A short, runnable Python script that turns any image into ASCII art.">
+
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"TechArticle","headline":"Image to ASCII in Python","description":"A runnable Python script that converts an image to ASCII art using Pillow, with the character aspect ratio and contrast stretching explained.","url":"https://imagetoascii.app/image-to-ascii-python","proficiencyLevel":"Beginner","programmingLanguage":"Python","isPartOf":{"@type":"WebSite","name":"Image to ASCII","url":"https://imagetoascii.app/"}}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What library do I need to convert an image to ASCII in Python?","acceptedAnswer":{"@type":"Answer","text":"Pillow is the only dependency. Install it with pip install Pillow. The conversion itself is plain Python arithmetic over the pixel values, so nothing else is required."}},{"@type":"Question","name":"Why does my ASCII art look stretched vertically?","acceptedAnswer":{"@type":"Answer","text":"Because a monospace character cell is about twice as tall as it is wide. If you map one pixel row to one text row the picture comes out roughly twice as tall as it should be. Multiply the row count by about 0.5 when resizing."}},{"@type":"Question","name":"What character ramp should I use?","acceptedAnswer":{"@type":"Answer","text":"Order the characters from most ink to least, for example @#S08Xx+=-;:,. followed by a space. Which end maps to bright depends on your background: on a dark terminal the brightest pixels need the densest characters, on white paper it is the other way round."}},{"@type":"Question","name":"How do I keep dim photos from turning into mush?","acceptedAnswer":{"@type":"Answer","text":"Stretch the contrast before mapping. Take the actual minimum and maximum brightness in the image with getextrema() and normalise against that range rather than assuming 0 to 255."}},{"@type":"Question","name":"Can I do this without writing any code?","acceptedAnswer":{"@type":"Answer","text":"Yes. The converter on the homepage does the same thing in your browser with 40 character styles, and nothing is uploaded."}}]}</script>
+
+<style>
+  :root {
+    --ia-bg:      #0a0a0c;
+    --ia-panel:   #0f0f13;
+    --ia-ink:     #0a0a0c;
+    --ia-fg:      #33ff33;
+    --ia-fg-80:   rgba(51, 255, 51, 0.80);
+    --ia-fg-50:   rgba(51, 255, 51, 0.50);
+    --ia-fg-40:   rgba(51, 255, 51, 0.40);
+    --ia-phos:    #57ff8f;
+    --ia-phos-38: rgba(87, 255, 143, 0.38);
+    --ia-phos-22: rgba(87, 255, 143, 0.22);
+    --ia-phos-16: rgba(87, 255, 143, 0.16);
+    --ia-amber:   #ff9d00;
+    --ia-amber-hi:#ffb433;
+    --ia-edge:    rgba(0, 255, 255, 0.15);
+    --ia-mute-62: rgba(255, 255, 255, 0.62);
+    --ia-mute-42: rgba(255, 255, 255, 0.42);
+    --ia-hair:    rgba(221, 221, 221, 0.10);
+    --ia-glow:    0 0 6px rgba(51, 255, 51, 0.55);
+    --ia-display: "GeistPixel-Square", ui-monospace, "SF Mono", Menlo, monospace;
+    --ia-mono:    ui-monospace, "SF Mono", Menlo, Monaco, "Courier New", monospace;
+  }
+  @font-face {
+    font-family: "GeistPixel-Square";
+    src: url("/landing-assets/fonts/GeistPixel-Square.woff2") format("woff2"),
+         url("/landing-assets/fonts/GeistPixel-Square.ttf") format("truetype");
+    font-weight: 400; font-style: normal; font-display: swap;
+  }
+
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0; background: var(--ia-bg); color: var(--ia-fg);
+    font-family: var(--ia-mono); font-size: 15px; line-height: 1.7;
+    -webkit-font-smoothing: antialiased;
+  }
+  /* scanline + vignette, same treatment as the homepage */
+  body::before {
+    content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 9;
+    background: repeating-linear-gradient(180deg, rgba(0,0,0,0) 0 2px, rgba(0,0,0,0.16) 2px 3px);
+    mix-blend-mode: multiply;
+  }
+  body::after {
+    content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 8;
+    background: radial-gradient(ellipse at center, rgba(0,0,0,0) 55%, rgba(0,0,0,0.55) 100%);
+  }
+  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+
+  .wrap { max-width: 1100px; margin: 0 auto; padding: 0 24px; }
+
+  /* ---- nav ---- */
+  .tta-nav {
+    display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    padding: 18px 0; border-bottom: 1px dashed var(--ia-phos-22);
+  }
+  .tta-brand {
+    font-family: var(--ia-display); font-size: 15px; letter-spacing: .06em;
+    color: var(--ia-fg); text-decoration: none; text-shadow: var(--ia-glow);
+  }
+  .tta-navlinks { display: flex; gap: 20px; font-size: 13px; }
+  .tta-navlinks a { color: var(--ia-mute-62); text-decoration: none; }
+  .tta-navlinks a:hover, .tta-navlinks a:focus-visible { color: var(--ia-fg); }
+
+  /* ---- hero ---- */
+  .tta-head { padding: 46px 0 26px; }
+  .tta-eyebrow {
+    font-family: var(--ia-display); font-size: 12px; letter-spacing: .16em;
+    text-transform: uppercase; color: var(--ia-phos); margin: 0 0 14px;
+  }
+  h1 {
+    font-family: var(--ia-display); font-size: clamp(26px, 4.4vw, 40px);
+    line-height: 1.18; margin: 0 0 12px; text-shadow: var(--ia-glow); font-weight: 400;
+  }
+  .tta-lede { color: var(--ia-mute-62); margin: 0; max-width: 62ch; }
+  .tta-lede code { color: var(--ia-phos); }
+
+  /* ---- tool ---- */
+  .tta-tool {
+    border: 1px solid var(--ia-phos-22); background: var(--ia-panel);
+    padding: 20px; margin: 8px 0 40px;
+  }
+  .tta-field { display: block; margin-bottom: 14px; }
+  .tta-label {
+    display: block; font-size: 12px; letter-spacing: .1em; text-transform: uppercase;
+    color: var(--ia-phos); margin-bottom: 6px;
+  }
+  #tta-text {
+    width: 100%; min-height: 74px; resize: vertical; background: var(--ia-bg);
+    color: var(--ia-fg); border: 1px solid var(--ia-phos-22); padding: 10px 12px;
+    font: inherit; outline: none;
+  }
+  #tta-text:focus { border-color: var(--ia-phos); }
+  .tta-controls { display: flex; flex-wrap: wrap; gap: 12px 18px; align-items: flex-end; }
+  .tta-controls select {
+    background: var(--ia-bg); color: var(--ia-fg); border: 1px solid var(--ia-phos-22);
+    padding: 8px 10px; font: inherit; font-size: 13px; cursor: pointer; outline: none;
+  }
+  .tta-controls select:focus { border-color: var(--ia-phos); }
+  .tta-out-wrap {
+    margin-top: 18px; border: 1px solid var(--ia-phos-16); background: var(--ia-bg);
+    overflow-x: auto;
+  }
+  #tta-out {
+    margin: 0; padding: 16px; color: var(--ia-fg); font-family: var(--ia-mono);
+    font-size: 13px; line-height: 1.05; white-space: pre; text-shadow: var(--ia-glow);
+  }
+  .tta-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
+  .tta-btn {
+    appearance: none; border: 1px solid var(--ia-phos-38); background: transparent;
+    color: var(--ia-fg); font: inherit; font-size: 13px; padding: 9px 16px;
+    cursor: pointer; transition: .15s;
+  }
+  .tta-btn:hover { border-color: var(--ia-phos); background: var(--ia-phos-16); }
+  .tta-btn:focus-visible { outline: 2px solid var(--ia-phos); outline-offset: 2px; }
+  .tta-btn--primary { border-color: var(--ia-amber); color: var(--ia-amber-hi); }
+  .tta-btn--primary:hover { background: rgba(255, 157, 0, .12); border-color: var(--ia-amber-hi); }
+  .tta-status { min-height: 1.4em; margin: 10px 0 0; font-size: 13px; color: var(--ia-phos); }
+  .tta-status--warn { color: var(--ia-amber-hi); }
+
+  /* ---- sections ---- */
+  section { padding: 34px 0; border-top: 1px dashed var(--ia-phos-22); }
+  h2 {
+    font-family: var(--ia-display); font-size: clamp(19px, 2.6vw, 25px); font-weight: 400;
+    margin: 0 0 14px; text-shadow: var(--ia-glow);
+  }
+  h3 { font-size: 15px; margin: 22px 0 6px; color: var(--ia-phos); font-weight: 400; }
+  p { max-width: 74ch; color: var(--ia-mute-62); }
+  p a, li a { color: var(--ia-fg); }
+  ul { max-width: 74ch; color: var(--ia-mute-62); padding-left: 1.1em; }
+  li { margin-bottom: 6px; }
+  li::marker { color: var(--ia-phos-38); }
+
+  /* ---- font gallery ---- */
+  .tta-gallery { display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); }
+  .tta-sample {
+    margin: 0; border: 1px solid var(--ia-hair); background: var(--ia-panel);
+    padding: 12px 14px; overflow-x: auto;
+  }
+  .tta-sample figcaption {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    margin-bottom: 8px;
+  }
+  .tta-sample-name { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--ia-phos); }
+  .tta-sample pre {
+    margin: 0; font-family: var(--ia-mono); font-size: 11px; line-height: 1.05;
+    white-space: pre; color: var(--ia-fg-80);
+  }
+  .tta-mini {
+    appearance: none; background: transparent; border: 1px solid var(--ia-phos-22);
+    color: var(--ia-mute-42); font: inherit; font-size: 11px; padding: 2px 8px; cursor: pointer;
+  }
+  .tta-mini:hover { color: var(--ia-fg); border-color: var(--ia-phos-38); }
+
+  /* ---- faq ---- */
+  .tta-qa { border-bottom: 1px dashed var(--ia-hair); padding: 12px 0; }
+  .tta-qa summary { cursor: pointer; color: var(--ia-fg); list-style: none; }
+  .tta-qa summary::-webkit-details-marker { display: none; }
+  .tta-qa summary::before { content: "$ "; color: var(--ia-phos); }
+  .tta-qa p { margin: 8px 0 0; }
+
+  footer {
+    border-top: 1px dashed var(--ia-phos-22); padding: 26px 0 40px;
+    font-size: 12px; color: var(--ia-mute-42);
+  }
+  footer a { color: var(--ia-mute-62); }
+
+  @media (max-width: 620px) {
+    .tta-controls { flex-direction: column; align-items: stretch; }
+    .tta-controls select { width: 100%; }
+  }
+</style>
+</head>
+<body>
+
+<div class="wrap">
+
+  <nav class="tta-nav">
+    <a class="tta-brand" href="/">image&nbsp;→&nbsp;ASCII</a>
+    <div class="tta-navlinks">
+      <a href="/">Image to ASCII</a>
+      <a href="/text-to-ascii-art">Text to ASCII</a>
+      <a href="/#faq">FAQ</a>
+    </div>
+  </nav>
+
+  <header class="tta-head">
+    <p class="tta-eyebrow">/ PYTHON</p>
+    <h1>Image to ASCII in Python</h1>
+    <p class="tta-lede">A complete, runnable script in about 25 lines. Pillow is the only dependency. Below the code, the two mistakes that make most first attempts look wrong.</p>
+  </header>
+
+  <section id="code" style="border-top:none;padding-top:0">
+    <h2>The script</h2>
+    <p>Save this as <code>ascii.py</code> and run <code>python ascii.py photo.jpg 100</code>, where 100 is the output width in characters.</p>
+    <div class="tta-out-wrap"><pre id="tta-out">from PIL import Image
+
+RAMP = &quot;@#S08Xx+=-;:,. &quot;          # densest to lightest
+
+def image_to_ascii(path, columns=100):
+    img = Image.open(path).convert(&quot;L&quot;)          # 8-bit greyscale
+
+    # A monospace cell is roughly twice as tall as it is wide, so squash the
+    # row count or the result comes out stretched vertically.
+    w, h = img.size
+    rows = max(1, round(columns * h / w * 0.5))
+    img = img.resize((columns, rows))
+
+    px = img.load()
+    lo, hi = img.getextrema()                    # auto-levels: use the real range
+    span = (hi - lo) or 1
+
+    lines = []
+    for y in range(rows):
+        line = []
+        for x in range(columns):
+            n = (px[x, y] - lo) / span           # 0.0 dark .. 1.0 bright
+            line.append(RAMP[min(len(RAMP) - 1, int((1 - n) * (len(RAMP) - 1)))])
+        lines.append(&quot;&quot;.join(line))
+    return &quot;\n&quot;.join(lines)
+
+if __name__ == &quot;__main__&quot;:
+    import sys
+    print(image_to_ascii(sys.argv[1], int(sys.argv[2]) if len(sys.argv) &gt; 2 else 100))</pre></div>
+    <p style="margin-top:14px"><code>pip install Pillow</code> first if you do not have it.</p>
+  </section>
+
+  <section id="output">
+    <h2>What it prints</h2>
+    <p>Running it against a portrait at 64 columns gives this. It is text, so you can pipe it to a file or paste it straight into a terminal.</p>
+    <div class="tta-out-wrap"><pre style="font-size:9px;line-height:1.05">................................................................
+....................................  ..........................
+................................,...............................
+......................  .........,..............................
+.................... .,;--,.....................................
+....................:+8888X:,:;,............. ..................
+...................,x0S0SS#+:;++,...............................
+...........,,......-0SSS#SS8;;+0-;,.............................
+.........,,,,.....,=00x=-=+x-::x+-=:. ..........................
+.........,,,,......;00++xX008=-;=-+=:...........................
+.........,,,,......,88x8=x=::;-=x=x=;...........................
+........,,,,,.... ,xXxX0888X8SSXX=++;...........................
+.......,,,,,,,...;00+x8S###@@@#0Xx--:...,..... .................
+.....,,,,,,,,,...-X+Xx+#@@@@@#S08+;:,..=:.,;,.....,,,,..........
+.......,,,,,,,,...:8S0S#@@@#S008x=;:,.,x+=-:......,,,,,.,.......
+.....,,,,,,,,,,...;=+x8S####SS08Xx=:...=+-:.....,,,,,,,.,.......</pre></div>
+  </section>
+
+  <section id="pitfalls">
+    <h2>The two things that make output look wrong</h2>
+    <h3>1. Character cells are not square</h3>
+    <p>A monospace glyph is roughly twice as tall as it is wide. Map one pixel row to one line of text and the picture comes out stretched to about double its proper height. The fix is the <code>* 0.5</code> in the row calculation. If your terminal or the font you are pasting into has a different ratio, adjust that number rather than the column count.</p>
+    <h3>2. Fixed 0–255 scaling flattens real photos</h3>
+    <p>Most photographs never reach pure black or pure white. Dividing raw pixel values by 255 wastes both ends of the ramp and everything collapses into the middle few characters. Reading the true range with <code>getextrema()</code> and normalising against it is what keeps a dim photo legible.</p>
+    <h3>A third one, if you are on a light background</h3>
+    <p>The ramp above assumes light characters on a dark terminal, so the brightest pixels get the densest characters. Printing on white paper or into a light-themed editor means you want the opposite: reverse the ramp, or the image comes out as a negative.</p>
+  </section>
+
+  <section id="extending">
+    <h2>Extending it</h2>
+    <h3>Colour</h3>
+    <p>Keep the original RGB image alongside the greyscale one, then wrap each character in an ANSI escape: <code>\x1b[38;2;{r};{g};{b}m</code>. Reset with <code>\x1b[0m</code> at the end of every line, otherwise the colour bleeds into whatever prints next.</p>
+    <h3>Saving as an image instead of text</h3>
+    <p>Draw the characters onto a new canvas with <code>PIL.ImageDraw</code> using a monospace TrueType font. Advance by the font's character width for x and its line height for y — do not measure each glyph, since in a monospace font they are all identical and measuring per glyph is slow.</p>
+    <h3>Denser ramps</h3>
+    <p>The 15-character ramp above is a good default. A longer one such as the classic 70-character ramp gives smoother gradients but is more sensitive to which font you view it in, because the perceived density order of rare punctuation varies between typefaces.</p>
+  </section>
+
+  <section id="browser">
+    <h2>Or skip the code</h2>
+    <p>The <a href="/">image to ASCII converter</a> on the homepage does all of the above in your browser, with 40 character styles, colour output and PNG export. Nothing is uploaded — the conversion runs on your own device. There is also a <a href="/text-to-ascii-art">text to ASCII art generator</a> for turning words into banner lettering.</p>
+  </section>
+
+  <section id="faq">
+    <h2>Common questions</h2>
+    <details class="tta-qa"><summary>What library do I need to convert an image to ASCII in Python?</summary>
+      <p>Pillow is the only dependency. Install it with pip install Pillow. The conversion itself is plain Python arithmetic over the pixel values, so nothing else is required.</p></details>
+    <details class="tta-qa"><summary>Why does my ASCII art look stretched vertically?</summary>
+      <p>Because a monospace character cell is about twice as tall as it is wide. If you map one pixel row to one text row the picture comes out roughly twice as tall as it should be. Multiply the row count by about 0.5 when resizing.</p></details>
+    <details class="tta-qa"><summary>What character ramp should I use?</summary>
+      <p>Order the characters from most ink to least, for example @#S08Xx+=-;:,. followed by a space. Which end maps to bright depends on your background: on a dark terminal the brightest pixels need the densest characters, on white paper it is the other way round.</p></details>
+    <details class="tta-qa"><summary>How do I keep dim photos from turning into mush?</summary>
+      <p>Stretch the contrast before mapping. Take the actual minimum and maximum brightness in the image with getextrema() and normalise against that range rather than assuming 0 to 255.</p></details>
+    <details class="tta-qa"><summary>Can I do this without writing any code?</summary>
+      <p>Yes. The converter on the homepage does the same thing in your browser with 40 character styles, and nothing is uploaded.</p></details>
+  </section>
+
+  <footer>
+    <p>The script above is public domain — copy it, change it, ship it.</p>
+    <p><a href="/">Image to ASCII</a> · <a href="/text-to-ascii-art">Text to ASCII</a> · <a href="/#faq">FAQ</a></p>
+  </footer>
+
+</div>
+
+</body>
+</html>

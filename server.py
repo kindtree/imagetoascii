@@ -436,15 +436,26 @@ def status(task_id: str):
     return apimart_poll_once(task_id)
 
 
-@app.get("/text-to-ascii-art")
-def text_to_ascii_art():
-    """Clean URL for the text-to-ASCII tool.
+# Extensionless URLs for the content pages. StaticFiles(html=True) only
+# resolves directory indexes — it will not append .html — so each clean URL
+# needs its own route, declared before the mount below which otherwise
+# swallows everything. Listed explicitly rather than matched with "/{page}":
+# a catch-all at the root would also intercept /favicon.ico and every asset.
+CLEAN_URL_PAGES = (
+    "text-to-ascii-art",
+    "image-to-ascii-python",
+    "ascii-art-for-readme",
+)
 
-    StaticFiles(html=True) only resolves directory indexes, it will not append
-    .html to a path, so the extensionless URL needs an explicit route. Declared
-    before the mount below, which otherwise swallows everything.
-    """
-    return FileResponse(ROOT / "text-to-ascii-art.html")
+
+def _register_page(slug: str) -> None:
+    @app.get(f"/{slug}", name=f"page_{slug.replace('-', '_')}")
+    def _serve() -> FileResponse:
+        return FileResponse(ROOT / f"{slug}.html")
+
+
+for _slug in CLEAN_URL_PAGES:
+    _register_page(_slug)
 
 
 # Static site LAST so /api/* wins. html=True serves index.html at "/".
