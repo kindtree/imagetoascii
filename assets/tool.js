@@ -181,7 +181,12 @@
     tsWidgetId = window.turnstile.render(box, {
       sitekey: sitekey,
       theme: 'dark',
-      size: 'flexible',
+      // Must stay 'normal'. With size:'flexible' the widget mounts, fires its
+      // /new request and inserts the hidden input, but never produces a token —
+      // verified in a real browser, where a side-by-side widget on the same
+      // page and sitekey solved in 8s on 'normal' while 'flexible' sat empty
+      // for 32s. Every visitor would hit "could not verify you are human".
+      size: 'normal',
       // The challenge finishes asynchronously — grab the token when it lands
       // instead of hoping getResponse() is already populated at submit time.
       callback: function (token) { tsToken = token || ''; },
